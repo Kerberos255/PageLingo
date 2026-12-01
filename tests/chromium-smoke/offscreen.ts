@@ -29,6 +29,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   (async () => {
     const cachedBefore = await isModelPairCached(pair);
     const outputs = await client.translateHtmlBatch(message.htmls, route, { bypassCache: true, noCache: true });
+    if (outputs.every((output, i) => output === message.htmls[i])) {
+      const single = await client.translateHtml(message.htmls[0]!, route, { bypassCache: true, noCache: true });
+      throw Error("Batch returned only source text; single result: " + single);
+    }
     return {
       outputs, cachedBefore, cachedAfter: await isModelPairCached(pair),
       engine: client.performanceStats(), modelVersion: pair.version,
