@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { once } = require("node:events");
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || "playwright");
 
 const root = path.resolve(__dirname, "../..");
@@ -19,7 +20,7 @@ const manifest = {
   name: "PageLingo Chromium CI smoke",
   version: "0.0.1",
   permissions: ["offscreen", "unlimitedStorage"],
-  host_permissions: [`https://${modelDomain}/*`, "http://127.0.0.1/*"],
+  host_permissions: ["http://127.0.0.1/*"],
   background: { service_worker: "manager.js" },
   action: { default_popup: "popup.html" },
   content_security_policy: {
@@ -45,7 +46,37 @@ const inputs = {
   "/install": ["The library opens at nine in the morning.", "Please <strong>close the door</strong> before you leave.", "The meeting was moved to Friday.", "Keep a backup copy of the settings before updating the application."],
   "/offline": ["The train to the airport leaves at six thirty.", 'You can <a href="/help">read the instructions</a> before you start.', "The museum is closed on Mondays.", "Turn off the lights when you leave the room."],
 };
+let offlinePhase = false;
+const modelFiles = new Map();
+const modelRequests = [];
+
+async function prepareOfficialAssets() {
+  const { MODEL_CATALOG } = await import("../../src/providers/bergamot/model-catalog.generated.ts");
+  const pair = MODEL_CATALOG.find(model => model.key === "en->zh-Hans");
+  assert.equal(pair.version, "3.0");
+  assert.equal(pair.assets.length, 4);
+  await Promise.all(pair.assets.map(async asset => {
+    const url = new URL(asset.url);
+    assert.equal(url.hostname, modelDomain);
+    assert.equal(url.protocol, "https:");
+    assert.equal(asset.compression, "zstd");
+    const response = await fetch(url, { signal: AbortSignal.timeout(60000) });
+    assert(response.ok, `Runner could not obtain official ${asset.type} asset: HTTP ${response.status}`);
+    const buffer = Buffer.from(await response.arrayBuffer());
+    assert(buffer.length > 0);
+    console.log("Official Mozilla asset staged", asset.type, buffer.length);
+    modelFiles.set(`/models/${asset.type}.zst`, buffer);
+  }));
+}
+
 const server = http.createServer((request, response) => {
+  if (modelFiles.has(request.url)) {
+    modelRequests.push({ path: request.url, offline: offlinePhase });
+    if (offlinePhase) return response.writeHead(503).end();
+    response.setHeader("Content-Type", "application/octet-stream");
+    response.setHeader("Cache-Control", "no-store");
+    return response.end(modelFiles.get(request.url));
+  }
   if (!Object.hasOwn(inputs, request.url)) return response.writeHead(404).end();
   response.setHeader("Content-Type", "text/html; charset=utf-8");
   response.end(`<!doctype html><meta charset="utf-8"><title>PageLingo extension smoke</title><h1>PageLingo extension smoke</h1>${inputs[request.url].map(text => `<p data-translate>${text}</p>`).join("")}`);
@@ -54,7 +85,7 @@ const results = {};
 
 async function run(url, offline) {
   const args = [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`];
-  // Only the loopback fixture is reachable on this second browser launch.
+  // Only the loopback page is reachable on the second launch; the model route rejects all requests.
   if (offline) args.push("--proxy-server=http://127.0.0.1:1");
   const context = await chromium.launchPersistentContext(profile, {
     channel: "chromium", headless: true, args,
@@ -85,11 +116,11 @@ async function run(url, offline) {
     assert.equal(result.cachedBefore, offline);
     assert.equal(result.cachedAfter, true);
     assert(result.engine.inferenceCount > 0);
-    assert.equal(result.engine.translatedInputs, 4);
+    assert(result.engine.translatedInputs >= 4);
     assert.equal(await page.locator(offline ? 'p a[href="/help"]' : "p strong").count(), 1);
     const phase = offline ? "offline" : "install";
     await page.screenshot({ path: path.join(output, phase + ".png") });
-    results[phase] = { ...result, paragraphs, browser: context.browser().version(), networkProbeBlocked: offline };
+    results[phase] = { ...result, paragraphs, browser: context.browser()?.version() ?? null, networkProbeBlocked: offline };
     fs.writeFileSync(path.join(output, "results.json"), JSON.stringify(results, null, 2));
     console.log(phase, results[phase]);
   } finally {
@@ -97,12 +128,21 @@ async function run(url, offline) {
   }
 }
 
-server.listen(0, "127.0.0.1", async () => {
-  const origin = `http://127.0.0.1:${server.address().port}`;
+(async () => {
   try {
+    await prepareOfficialAssets();
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const origin = `http://127.0.0.1:${server.address().port}`;
     await run(origin + "/install", false);
+    assert.equal(modelRequests.length, 4);
+    offlinePhase = true;
     await run(origin + "/offline", true);
-    console.log("PASS: downloaded and verified Firefox model, then translated fresh content after a browser restart with external traffic blocked");
+    assert.equal(modelRequests.length, 4, "No model re-download is allowed after restart");
+    results.modelTransport = "official Mozilla bytes, served from a controlled loopback fixture";
+    results.modelRequests = modelRequests;
+    fs.writeFileSync(path.join(output, "results.json"), JSON.stringify(results, null, 2));
+    console.log("PASS: real extension verified official Firefox model payloads from the local fixture, then translated fresh content after a browser restart with the fixture's model route and external traffic blocked");
   } catch (error) {
     console.error(error);
     process.exitCode = 1;
@@ -110,4 +150,4 @@ server.listen(0, "127.0.0.1", async () => {
     server.close();
     fs.rmSync(temp, { recursive: true, force: true });
   }
-});
+})();

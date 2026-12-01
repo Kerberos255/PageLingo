@@ -9,7 +9,7 @@ declare const chrome: {
     id: string;
     onMessage: {
       addListener(listener: (
-        message: { to: string; htmls: string[] },
+        message: { to: string; htmls: string[]; fixtureOrigin: string },
         sender: { id?: string },
         reply: (response: unknown) => void,
       ) => true | undefined): void;
@@ -19,14 +19,22 @@ declare const chrome: {
 const scope = globalThis as unknown as { browser?: typeof chrome };
 scope.browser ??= chrome;
 const client = new BergamotClient();
-const pair = getModelPair("en", "zh-Hans")!;
-const route = {
-  key: pair.key, kind: "direct" as const, sourceLanguage: "en",
-  targetLanguage: "zh-Hans", models: [pair],
-};
+const model = getModelPair("en", "zh-Hans")!;
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id || message.to !== "offscreen") return;
   (async () => {
+    const fixtureOrigin = new URL(message.fixtureOrigin);
+    if (fixtureOrigin.protocol !== "http:" || fixtureOrigin.hostname !== "127.0.0.1") throw Error("Expected loopback fixture");
+    const pair = {
+      ...model,
+      assets: model.assets.map(asset => ({
+        ...asset, url: new URL(`/models/${asset.type}.zst`, fixtureOrigin).href,
+      })),
+    };
+    const route = {
+      key: pair.key, kind: "direct" as const, sourceLanguage: "en",
+      targetLanguage: "zh-Hans", models: [pair],
+    };
     const cachedBefore = await isModelPairCached(pair);
     const outputs = await client.translateHtmlBatch(message.htmls, route, { bypassCache: true, noCache: true });
     if (outputs.every((output, i) => output === message.htmls[i])) {
