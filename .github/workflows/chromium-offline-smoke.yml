@@ -1,0 +1,39 @@
+name: Chromium offline extension smoke
+
+on:
+  push:
+    branches: [ci/chromium-offline-smoke]
+
+permissions:
+  contents: read
+
+jobs:
+  offline-extension:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Build pinned PageLingo assets
+        run: |
+          npm ci
+          npm run build
+      - name: Stage Playwright Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser-tools" --no-save --no-package-lock playwright@1.58.2
+          "$RUNNER_TEMP/browser-tools/node_modules/.bin/playwright" install --with-deps --no-shell chromium
+      - name: Verify real extension download and offline restart
+        env:
+          PLAYWRIGHT_PATH: ${{ runner.temp }}/browser-tools/node_modules/playwright
+        run: node tests/chromium-smoke/run.cjs
+      - name: Save test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chromium-offline-evidence
+          path: artifacts/chromium-smoke
+          if-no-files-found: ignore
+          retention-days: 7

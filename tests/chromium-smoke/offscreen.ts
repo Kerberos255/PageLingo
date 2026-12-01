@@ -1,0 +1,38 @@
+import { BergamotClient } from "../../src/providers/bergamot/bergamot-client";
+import { getModelPair } from "../../src/providers/bergamot/model-manifest";
+import { isModelPairCached } from "../../src/providers/bergamot/model-cache";
+
+// In this smoke package, reuse the production translation client and its original
+// dedicated Worker; only the Chromium-specific message transport is local to the test.
+declare const chrome: {
+  runtime: {
+    id: string;
+    onMessage: {
+      addListener(listener: (
+        message: { to: string; htmls: string[] },
+        sender: { id?: string },
+        reply: (response: unknown) => void,
+      ) => true | undefined): void;
+    };
+  };
+};
+const scope = globalThis as unknown as { browser?: typeof chrome };
+scope.browser ??= chrome;
+const client = new BergamotClient();
+const pair = getModelPair("en", "zh-Hans")!;
+const route = {
+  key: pair.key, kind: "direct" as const, sourceLanguage: "en",
+  targetLanguage: "zh-Hans", models: [pair],
+};
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || message.to !== "offscreen") return;
+  (async () => {
+    const cachedBefore = await isModelPairCached(pair);
+    const outputs = await client.translateHtmlBatch(message.htmls, route, { bypassCache: true, noCache: true });
+    return {
+      outputs, cachedBefore, cachedAfter: await isModelPairCached(pair),
+      engine: client.performanceStats(), modelVersion: pair.version,
+    };
+  })().then(reply, error => reply({ error: String(error) }));
+  return true;
+});
