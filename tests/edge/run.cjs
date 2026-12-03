@@ -120,7 +120,7 @@ async function install(page) {
   xdo("click","1");
   await pause(950);
   saveDesktop("chooser-project");
-  xdo("mousemove","--window",dialog,"260","38");
+  xdo("mousemove","--window",dialog,"260","83");
   xdo("click","1");
   await pause(450);
   saveDesktop("chooser-selection");
