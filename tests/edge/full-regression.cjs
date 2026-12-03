@@ -17,8 +17,8 @@ const pages = {
   "/offline": '<p>The train to the airport leaves at six thirty.</p><p>You can <a href="/help">read the instructions</a> before you start.</p>',
 };
 
-function pdf() {
-  const stream = "BT /F1 20 Tf 72 720 Td (The library opens at nine.) Tj ET";
+function pdf(scan = false) {
+  const stream = scan ? "q 480 0 0 120 60 580 cm /Im1 Do Q" : "BT /F1 20 Tf 72 720 Td (The library opens at nine.) Tj ET";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -26,6 +26,11 @@ function pdf() {
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
   ];
+  if (scan) {
+    const jpeg = fs.readFileSync("edge-qa-fixtures/scanned.jpg").toString("hex") + ">";
+    objects[2] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im1 4 0 R >> >> /Contents 5 0 R >>";
+    objects[3] = `<< /Type /XObject /Subtype /Image /Width 960 /Height 240 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter [/ASCIIHexDecode /DCTDecode] /Length ${jpeg.length} >>\nstream\n${jpeg}\nendstream`;
+  }
   let source = "%PDF-1.4\n";
   const offsets = objects.map((obj, i) => {
     const offset = source.length;
@@ -215,7 +220,7 @@ async function expectForwardChinesePack(page) {
   await fixture.goto(base + "/first");
   await fixture.waitForLoadState("domcontentloaded");
   await fixture.bringToFront();
-  await settings.evaluate(() => chrome.storage.local.set({ targetLanguage: "zh-Hans" }));
+  await settings.evaluate(() => chrome.storage.local.set({ targetLanguage: "zh-Hans", displayMode: "bilingual" }));
   async function openPopupFixture() {
     const opened = context.waitForEvent("page");
     await settings.evaluate(url => chrome.tabs.create({ url, active: false }), origin + "/popup.html");
@@ -302,7 +307,7 @@ async function expectForwardChinesePack(page) {
     const v = document.querySelector("video");
     return v.readyState >= 2 && v.textTracks[0]?.cues?.length === 2;
   });
-  const vb = vp.locator(".pagelingo-sub-toggle-badge").locator("..");
+  const vb = vp.locator("button[data-pagelingo-sub-mode]").first();
   const vs = vp.locator(".pl-sub-source");
   const vt = vp.locator(".pl-sub-translation");
   const seek = async n => player.evaluate((v,t) => new Promise(resolve => {
@@ -354,6 +359,14 @@ async function expectForwardChinesePack(page) {
   await reader.locator("#reader-translate").click();
   await expectPdfChinese();
   report.pdfRemoteAndLocalTranslateRestoreZoomOverlay = true;
+  await reader.locator("#reader-file-input").setInputFiles({name:"scanned-qa.pdf",mimeType:"application/pdf",buffer:Buffer.from(pdf(true))});
+  await reader.locator("#reader-ocr-all").waitFor({state:"visible",timeout:20000});
+  await reader.locator("#reader-ocr-all").click();
+  await until(async () => /library opens/i.test(await reader.locator("#pdf-text-pane").innerText()), "OCR of raster-only PDF did not produce source text",65000);
+  await reader.locator("#reader-translate").click();
+  await expectPdfChinese();
+  await reader.screenshot({path:path.join(evidence,"edge-pdf-scanned-ocr-translation.png")});
+  report.pdfScannedRealOcrAndTranslation = true;
 
   const external = await send(settings, {type:"translate-html",request:{html:"Synthetic data",sourceLanguage:"en",targetLanguage:"zh-Hans",engineId:"builtin-google-free"}});
   assert.equal(external?.ok, false);

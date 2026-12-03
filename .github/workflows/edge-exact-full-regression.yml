@@ -27,13 +27,14 @@ jobs:
           # The unpacked directory must be the first visible directory in the Edge native chooser.
           mv input-package "$RUNNER_TEMP/input-package"
           mkdir -p edge-qa-fixtures
-          ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=darkblue:s=640x360:d=11:r=12 -c:v libvpx-vp9 -deadline realtime -y edge-qa-fixtures/clip.webm
       - name: Install Microsoft Edge and browser tools
         run: |
           npm install --prefix "$RUNNER_TEMP/browser-tools" --no-save --no-package-lock playwright@1.58.2
           "$RUNNER_TEMP/browser-tools/node_modules/.bin/playwright" install msedge
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb xdotool imagemagick openbox fonts-noto-cjk tesseract-ocr tesseract-ocr-chi-sim
+          sudo apt-get install -y -qq xvfb xdotool imagemagick openbox fonts-noto-cjk tesseract-ocr tesseract-ocr-chi-sim ffmpeg
+          ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=darkblue:s=640x360:d=11:r=12 -c:v libvpx-vp9 -deadline realtime -y edge-qa-fixtures/clip.webm
+          convert -size 960x240 xc:white -font DejaVu-Sans -fill black -pointsize 58 -gravity center -annotate +0+0 "The library opens at nine." -type TrueColor -colorspace sRGB -quality 96 edge-qa-fixtures/scanned.jpg
       - name: Verify shipped archive in real Microsoft Edge
         env:
           PLAYWRIGHT_PATH: ${{ runner.temp }}/browser-tools/node_modules/playwright
