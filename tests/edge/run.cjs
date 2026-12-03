@@ -106,17 +106,26 @@ async function install(page) {
   const isOpen = () => { try { return !!xdo("getwindowname",dialog); } catch { return false; } };
   console.log("Edge folder chooser:", xdo("getwindowname",dialog), xdo("getwindowgeometry","--shell",dialog));
   saveDesktop("chooser-before");
+  const geometry = Object.fromEntries(xdo("getwindowgeometry","--shell",dialog).split("\n").map(l=>l.split("=")));
+  const w = Number(geometry.WIDTH), h = Number(geometry.HEIGHT);
+  assert(w >= 800 && h >= 650, "Unexpected GTK chooser size");
+  assert.equal(ext, path.join(process.cwd(),"000-edge-package"));
+  assert(fs.existsSync(path.join(ext,"manifest.json")));
+  // The native chooser bookmarks Edge's startup folder as "PageLingo".
+  // Open that bookmark, select the first directory (000-edge-package),
+  // then press its Open button. GTK's location field may autocomplete a
+  // trailing slash but leave an unselected folder in its Recent view.
   xdo("windowfocus","--sync",dialog);
-  xdo("key","ctrl+l");
-  await pause(500);
-  xdo("type","--clearmodifiers","--delay","20","--",ext);
-  saveDesktop("chooser-path");
-  xdo("key","Return");
-  await pause(750);
-  if (isOpen()) {
-    xdo("windowfocus","--sync",dialog);
-    xdo("key","Return");
-  }
+  xdo("mousemove","--window",dialog,"75","137");
+  xdo("click","1");
+  await pause(950);
+  saveDesktop("chooser-project");
+  xdo("mousemove","--window",dialog,"260","38");
+  xdo("click","1");
+  await pause(450);
+  saveDesktop("chooser-selection");
+  xdo("mousemove","--window",dialog,String(w-49),String(h-24));
+  xdo("click","1");
   await pause(750);
   saveDesktop("chooser-after");
   const openError = await open;

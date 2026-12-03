@@ -29,7 +29,7 @@ jobs:
           done
           mkdir -p artifacts/edge
           (cd dist-edge && zip -q -r ../artifacts/edge/pagelingo-edge-1.1.7.zip .)
-          unzip -q artifacts/edge/pagelingo-edge-1.1.7.zip -d "$RUNNER_TEMP/edge-package"
+          unzip -q artifacts/edge/pagelingo-edge-1.1.7.zip -d "$(pwd)/000-edge-package"
           (cd artifacts/edge && sha256sum pagelingo-edge-1.1.7.zip > SHA256SUMS)
       - name: Install actual Microsoft Edge and tools
         run: |
@@ -41,7 +41,7 @@ jobs:
         env:
           PLAYWRIGHT_PATH: ${{ runner.temp }}/browser-tools/node_modules/playwright
         run: |
-          xvfb-run -a -s '-screen 0 1440x1000x24' sh -c 'openbox >/tmp/pagelingo-openbox.log 2>&1 & node tests/edge/run.cjs "$RUNNER_TEMP/edge-package"'
+          xvfb-run -a -s '-screen 0 1440x1000x24' sh -c 'openbox >/tmp/pagelingo-openbox.log 2>&1 & node tests/edge/run.cjs "$(pwd)/000-edge-package"'
       - name: Upload browser evidence
         if: always()
         uses: actions/upload-artifact@v4
