@@ -82,10 +82,11 @@ async function install(page) {
   if (!(await load.isVisible())) {
     // Edge 158 renders the toggle separately from its "Developer mode" label.
     // The label (even its native text click) does not change the switch.
-    const label = await page.getByText("Developer mode", {exact:true}).boundingBox();
+    const label = await page.getByText("Developer mode", {exact:true}).filter({visible:true}).first().boundingBox();
     assert(label && label.x < 100 && label.y > 580, "Unexpected Edge management layout");
-    const switchControl = page.getByRole("switch", {name:/Developer mode/i});
-    if (await switchControl.count() && await switchControl.isVisible()) await switchControl.click();
+    const switchControl = page.locator("fluent-switch#dev-switch").filter({visible:true}).first();
+    const rect = await switchControl.count() ? await switchControl.boundingBox() : null;
+    if (rect && rect.width < 90) await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
     else await page.mouse.click(269, label.y + label.height / 2);
   }
   fs.writeFileSync(path.join(evidence, "edge-management-after.txt"), await snapshot());
