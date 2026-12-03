@@ -22,6 +22,11 @@ jobs:
       - run: npm ci && npm run verify && npm run build:edge
       - name: Package the exact test ZIP
         run: |
+          for dir in dist dist-edge; do
+            cmp "$dir/vendor/pdfjs/pdf.worker.mjs" node_modules/pdfjs-dist/build/pdf.worker.mjs
+            cmp "$dir/vendor/onnxruntime/ort-wasm-simd-threaded.mjs" node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs
+            cmp "$dir/vendor/onnxruntime/ort-wasm-simd-threaded.wasm" node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm
+          done
           mkdir -p artifacts/edge
           (cd dist-edge && zip -q -r ../artifacts/edge/pagelingo-edge-1.1.7.zip .)
           unzip -q artifacts/edge/pagelingo-edge-1.1.7.zip -d "$RUNNER_TEMP/edge-package"
