@@ -198,8 +198,11 @@ const translate = (page, html) => send(page, { type: "translate-html", request: 
   report.externalConsentDefault = true;
   await context.close(); context = undefined;
 
-  const start = await launch(true);
-  await assert.rejects(start.goto("https://firefox-settings-attachments.cdn.mozilla.net/", {timeout:8000}), /ERR_PROXY_CONNECTION_FAILED|ERR_CONNECTION_REFUSED/);
+  await launch(true);
+  const negative = await context.newPage();
+  await assert.rejects(negative.goto("https://storage.googleapis.com/", {timeout:8000}), /ERR_PROXY_CONNECTION_FAILED|ERR_CONNECTION_REFUSED/);
+  await negative.close();
+  const start = await context.newPage();
   const restartedOrigin = await serviceWorkerOrigin();
   assert.equal(restartedOrigin, origin);
   await start.goto(origin + "/settings.html");
