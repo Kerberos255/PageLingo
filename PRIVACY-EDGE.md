@@ -21,7 +21,7 @@ API keys for external engines are stored in Microsoft Edge `browser.storage.loca
 
 ## Local translation models
 
-When a language pack is downloaded or checked for updates, PageLingo connects to Mozilla model registry / Firefox Remote Settings infrastructure to obtain model metadata and model-data files. Model payloads are verified by pinned size and SHA-256 before use. Page content is not sent with these model-download requests.
+When a language pack is downloaded, PageLingo obtains model-data files from Mozilla’s public model export bucket. No page content or credentials are sent with model downloads. The extension verifies each payload against the pinned size and SHA-256. Model pins are updated through new releases of the extension.
 
 ## Image translation
 

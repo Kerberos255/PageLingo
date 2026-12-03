@@ -1,3 +1,4 @@
+import { isEdgeEdition } from "./shared/edition";
 import { BergamotClient } from "./providers/bergamot/bergamot-client";
 import {
   listModelPairs,
@@ -559,7 +560,7 @@ async function runScheduledModelUpdate(): Promise<void> {
 
 async function syncModelUpdateAlarm(): Promise<void> {
   const settings = await loadSettings();
-  if (settings.modelUpdatePolicy === "manual") {
+  if (isEdgeEdition() || settings.modelUpdatePolicy === "manual") {
     await browser.alarms.clear(MODEL_UPDATE_ALARM);
     return;
   }

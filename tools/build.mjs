@@ -26,6 +26,15 @@ await Promise.all([
   cp("PRIVACY.md", filepath("PRIVACY.md")),
 ]);
 
+const edgeModelCatalog = {
+  name: "mozilla-public-model-exports",
+  setup(buildApi) {
+    buildApi.onResolve({ filter: /^\.\/model-catalog\.generated$/ }, () => ({
+      path: resolve("src/providers/bergamot/model-catalog.edge.ts"),
+    }));
+  },
+};
+
 await build({
   entryPoints: {
     ...(edge ? {} : { background: "src/background-entry.ts" }),
@@ -39,7 +48,7 @@ await build({
   format: "iife",
   charset: "utf8",
   target,
-  ...(edge ? { inject: ["src/edge/install-browser.ts"] } : {}),
+  ...(edge ? { inject: ["src/edge/install-browser.ts"], plugins: [edgeModelCatalog] } : {}),
   outdir: dist,
   sourcemap: false,
   minify: false,
@@ -83,6 +92,7 @@ if (/sourceMappingURL=data:/i.test(ocrWorkerSource)) {
 if (edge) {
   await build({
     entryPoints: { "edge-background": "src/edge/service-worker.ts", "edge-offscreen": "src/edge/offscreen.ts" },
+    plugins: [edgeModelCatalog],
     bundle: true, format: "iife", target, outdir: dist, charset: "utf8", minify: false, legalComments: "inline",
   });
   await writeFile(filepath("edge-offscreen.html"),
@@ -97,7 +107,13 @@ if (edge) {
   await writeFile(filepath("manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   for (const file of ["settings.html", "popup.html"]) {
     const html = await readFile(filepath(file), "utf8");
-    await writeFile(filepath(file), html.replaceAll("Firefox", "Edge"));
+    const editionHtml = html.replaceAll("Firefox", "Edge");
+    await writeFile(filepath(file), editionHtml
+      .split("\n")
+      .map((line) => line.includes('id="model-update-policy"')
+        ? '<div class="setting-row"><strong>语言包更新</strong><span>已校验的模型随 Edge 扩展版本更新</span></div>'
+        : line.includes('id="check-model-updates"') ? "" : line)
+      .join("\n"));
   }
   await cp("PRIVACY-EDGE.md", filepath("PRIVACY.md"));
 }
