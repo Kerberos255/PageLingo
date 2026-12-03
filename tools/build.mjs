@@ -110,8 +110,8 @@ if (edge) {
     const editionHtml = html
       .replaceAll("Firefox 本地翻译", "PageLingo 本地翻译")
       .replaceAll("Firefox 翻译语言包", "下载语言包")
-      .replace("选择需要的语言，下载后会出现在“已下载语言包”中。", "选择语言并下载后，PageLingo 可在本机离线翻译。")
-      .replace("本地引擎在 Firefox 内翻译。", "PageLingo 在本机离线翻译，不会向翻译服务发送待译文字。")
+      .replaceAll("选择需要的语言，下载后会出现在“已下载语言包”中。", "选择语言并下载后，PageLingo 可在本机离线翻译。")
+      .replaceAll("本地引擎在 Firefox 内翻译。", "PageLingo 在本机离线翻译，不会向翻译服务发送待译文字。")
       .replaceAll("Firefox", "Edge");
     await writeFile(filepath(file), editionHtml
       .split("\n")
