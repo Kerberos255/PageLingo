@@ -1,5 +1,6 @@
 import "./install-browser";
 import { initializeBrowserControls } from "../background";
+import { refreshEdgePageContextMenu } from "../image-translation/background-service";
 import { edgeChrome, errorResponse, INTERNAL, listen, OFFSCREEN_URL } from "./platform";
 
 let creating: Promise<void> | undefined;
@@ -58,5 +59,9 @@ listen((message, sender) => {
     return browserOperation(message.operation, message.args).then((value) => ({ ok: true, value }));
   }
   if (typeof message?.type !== "string") return;
+  if (message.type === "edge-page-menu-state-changed") {
+    if (sender.frameId !== 0 || sender.tab?.id === undefined) return;
+    return refreshEdgePageContextMenu().then(() => ({ ok: true }));
+  }
   return send("message", { payload: message, sender }).catch(errorResponse);
 });

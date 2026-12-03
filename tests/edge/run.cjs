@@ -141,6 +141,29 @@ async function serviceWorkerOrigin() {
     ? worker.url().replace(/\/edge-background\.js$/, "")
     : new URL(worker.url()).origin;
 }
+// Native Edge menus are drawn outside Playwright's page screenshot.
+async function expectNativePageMenu(page, expected, label) {
+  await page.bringToFront();
+  const png = path.join(evidence, "edge-page-menu-" + label + ".png");
+  await until(async () => {
+    await page.mouse.click(260, 175, { button: "right" });
+    try {
+      await pause(260);
+      execFileSync("import", ["-window", "root", png], { timeout: 5000 });
+      const ocr = execFileSync("tesseract", [png, "stdout", "-l", "eng+chi_sim", "--psm", "11"],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 });
+      fs.writeFileSync(png.replace(/\.png$/, ".txt"), ocr);
+      return ocr.split("\n").some(line =>
+        /pagelingo/i.test(line.replace(/\s/g, "")) && line.replace(/\s/g, "").includes(expected));
+    } finally {
+      execFileSync("xdotool", ["key", "Escape"], { timeout: 3000 });
+    }
+  }, "Native Edge context menu did not display " + expected + " (" + label + ")");
+}
+const sendToPage = (settings, url, message) => settings.evaluate(async ({url, message}) => {
+  const tab = (await chrome.tabs.query({})).find(t => t.url === url);
+  return chrome.tabs.sendMessage(tab.id, message, {frameId:0});
+}, {url, message});
 const send = (page, message) => page.evaluate(m => chrome.runtime.sendMessage(m), message);
 const translate = (page, html) => send(page, { type: "translate-html", request: { html, sourceLanguage: "en", targetLanguage: "zh-Hans", engineId, bypassCache: true } });
 
@@ -161,14 +184,24 @@ const translate = (page, html) => send(page, { type: "translate-html", request: 
   const fixture = await context.newPage();
   await fixture.goto(base + "/first");
   await fixture.waitForLoadState("domcontentloaded");
-  const update = await settings.evaluate(async (url) => {
-    const tab = (await chrome.tabs.query({})).find(t => t.url === url);
-    return chrome.tabs.sendMessage(tab.id, {type:"translate-page", sourceLanguage:"en", targetLanguage:"zh-Hans"}, {frameId:0});
-  }, base + "/first");
+  await expectNativePageMenu(fixture, "翻译文字", "before");
+  const update = await sendToPage(settings, fixture.url(), {
+    type:"translate-page", sourceLanguage:"en", targetLanguage:"zh-Hans",
+  });
   assert(update?.ok !== false, JSON.stringify(update));
   await fixture.waitForFunction(() => /[\u3400-\u9fff]/.test(document.querySelector("p").textContent), undefined, {timeout: 45000});
   assert.equal(await fixture.locator("strong").count() > 0, true);
   report.webpage = true;
+  await expectNativePageMenu(fixture, "显示原文", "translated");
+  const untranslated = await context.newPage();
+  await untranslated.goto(base + "/offline");
+  await expectNativePageMenu(untranslated, "翻译文字", "other-tab");
+  await expectNativePageMenu(fixture, "显示原文", "return-to-translated-tab");
+  assert.equal((await sendToPage(settings, fixture.url(), {type:"restore-page"}))?.ok, true);
+  await fixture.waitForFunction(() => /^The library opens/.test(document.querySelector("p")?.textContent ?? ""));
+  await expectNativePageMenu(fixture, "翻译文字", "restored");
+  await untranslated.close();
+  report.nativePageMenu = true;
 
   const img = await settings.evaluate(url => chrome.runtime.sendMessage({type:"fetch-image-bytes",url}).then(r =>
     ({ok:r?.ok,error:r?.error,binary:r?.bytes instanceof ArrayBuffer,signature:r?.bytes instanceof ArrayBuffer ? Array.from(new Uint8Array(r.bytes,0,4)) : []})), base + "/sample.svg");

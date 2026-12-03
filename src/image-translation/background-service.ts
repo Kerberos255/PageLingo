@@ -1,4 +1,4 @@
-import { browserProduct } from "../shared/edition";
+import { browserProduct, isEdgeEdition } from "../shared/edition";
 import {
   getDocLayoutBundle,
   getImageOcrBundle,
@@ -645,6 +645,7 @@ async function syncContextMenu(): Promise<void> {
       contexts: ["image"],
     });
   }
+  if (isEdgeEdition()) await refreshEdgePageContextMenu();
 }
 
 function sendContextMessage(
@@ -689,6 +690,28 @@ async function refreshContextMenuTitles(
   }
 }
 
+// Chromium has no onShown/refresh hook. Publish the title before the menu
+// opens, from the same top frame that the Edge page command operates on.
+let edgeMenuRefreshPending = false;
+let edgeMenuRefresh: Promise<void> | undefined;
+
+export function refreshEdgePageContextMenu(): Promise<void> {
+  edgeMenuRefreshPending = true;
+  return edgeMenuRefresh ??= Promise.resolve().then(async () => {
+    while (edgeMenuRefreshPending) {
+      edgeMenuRefreshPending = false;
+      const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+      const state = tab?.id === undefined ? undefined : await sendContextMessage(tab.id, { frameId: 0 }, {
+        type: "get-context-menu-state",
+      }).catch(() => undefined) as { pageTranslated?: boolean } | undefined;
+      if (edgeMenuRefreshPending) continue;
+      await browser.contextMenus.update(PAGE_MENU_ID, {
+        title: state?.pageTranslated ? "PageLingo · 显示原文" : "PageLingo · 翻译文字",
+      }).catch(() => undefined);
+    }
+  }).finally(() => { edgeMenuRefresh = undefined; });
+}
+
 export function initializeImageTranslation(): void {
   browser.contextMenus.onClicked.addListener((info, tab) => {
     if (!tab?.id) return;
@@ -710,7 +733,8 @@ export function initializeImageTranslation(): void {
       return;
     }
     if (info.menuItemId === PAGE_MENU_ID) {
-      void sendFrameMessage(tab.id, info.frameId ?? 0, { type: "toggle-page-translation" }).catch(() => undefined);
+      const frameId = isEdgeEdition() ? 0 : info.frameId ?? 0;
+      void sendFrameMessage(tab.id, frameId, { type: "toggle-page-translation" }).catch(() => undefined);
     }
   });
   browser.contextMenus.onShown?.addListener((info, tab) => {
@@ -721,5 +745,16 @@ export function initializeImageTranslation(): void {
   });
   browser.runtime.onInstalled.addListener(() => void syncContextMenu());
   browser.runtime.onStartup.addListener(() => void syncContextMenu());
-  void syncContextMenu();
+  if (isEdgeEdition()) {
+    browser.tabs.onActivated.addListener(() => void refreshEdgePageContextMenu());
+    browser.tabs.onUpdated.addListener((_tabId, change, tab) => {
+      if (tab.active && change.status) void refreshEdgePageContextMenu();
+    });
+    browser.windows.onFocusChanged.addListener(() => void refreshEdgePageContextMenu());
+    // Existing menu items persist when the MV3 worker goes idle. Avoid
+    // recreating them with their default title on every worker wake.
+    void refreshEdgePageContextMenu();
+  } else {
+    void syncContextMenu();
+  }
 }
