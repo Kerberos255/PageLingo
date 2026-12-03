@@ -208,6 +208,8 @@ async function expectForwardChinesePack(page) {
   const packDiag = (await send(settings, { type: "get-language-catalog" }))?.catalog?.packs?.find(p => p.language === "zh-Hans");
   console.log("Chinese pack after first page:", JSON.stringify(packDiag));
   assert.equal(packDiag?.partial, true, "The backend catalog must report a cached forward direction");
+  // The settings tab must update while it is still in the background.
+  await expectForwardChinesePack(settings);
   const freshlyOpenedSettings = await context.newPage();
   await freshlyOpenedSettings.goto(origin + "/settings.html#languages");
   await expectForwardChinesePack(freshlyOpenedSettings);

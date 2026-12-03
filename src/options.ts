@@ -1,4 +1,4 @@
-import { browserProduct, isEdgeEdition } from "./shared/edition";
+import { browserProduct, EDGE_LANGUAGE_PACK_CHANNEL, isEdgeEdition } from "./shared/edition";
 import {
     createGlossaryId,
     glossaryEntriesToText,
@@ -160,6 +160,7 @@ let activeRuleManagerGroup: RuleGroupKey | null = null;
 let sourceLanguages: LanguageOption[] = [];
 let packs: LanguagePackInfo[] = [];
 let packRefreshPending = false;
+let packRefreshQueued = false;
 let packOperations = 0;
 let currentImageOcrStatus: ImageOcrStatus | undefined;
 let glossaryCollections: GlossaryCollection[] = [];
@@ -205,8 +206,12 @@ function applyCatalog(catalog: LanguageCatalog): void {
 }
 
 // The Edge offscreen translator can populate its model cache while settings is open.
-async function refreshVisibleEdgeLanguagePacks(): Promise<void> {
-    if (location.hash !== "#languages" || document.hidden || !packs.length || packRefreshPending || packOperations > 0) return;
+async function refreshVisibleEdgeLanguagePacks(modelInstalled = false): Promise<void> {
+    if (location.hash !== "#languages" || (!modelInstalled && document.hidden) || !packs.length) return;
+    if (packRefreshPending || packOperations > 0) {
+        packRefreshQueued ||= modelInstalled;
+        return;
+    }
     const previous = packs;
     packRefreshPending = true;
     try {
@@ -223,7 +228,14 @@ async function refreshVisibleEdgeLanguagePacks(): Promise<void> {
         console.warn("[PageLingo] Could not refresh offline language packs", error);
     } finally {
         packRefreshPending = false;
+        flushLanguagePackRefresh();
     }
+}
+
+function flushLanguagePackRefresh(): void {
+    if (!packRefreshQueued || packRefreshPending || packOperations > 0) return;
+    packRefreshQueued = false;
+    void refreshVisibleEdgeLanguagePacks(true);
 }
 
 function fillSelect(select: HTMLSelectElement | null, languages: readonly LanguageOption[]): void {
@@ -548,6 +560,7 @@ async function changePack(pack: LanguagePackInfo, button: HTMLButtonElement): Pr
     }
     finally {
         packOperations -= 1;
+        flushLanguagePackRefresh();
     }
 }
 
@@ -570,6 +583,7 @@ async function updatePack(pack: LanguagePackInfo, button: HTMLButtonElement): Pr
     }
     finally {
         packOperations -= 1;
+        flushLanguagePackRefresh();
     }
 }
 
@@ -924,6 +938,8 @@ for (const item of navItems) {
 window.addEventListener("hashchange", () => selectSettingsPage(location.hash.slice(1) || "translation"));
 if (isEdgeEdition()) {
     const refreshPacks = () => void refreshVisibleEdgeLanguagePacks();
+    const modelCacheChannel = new BroadcastChannel(EDGE_LANGUAGE_PACK_CHANNEL);
+    modelCacheChannel.addEventListener("message", () => void refreshVisibleEdgeLanguagePacks(true));
     window.addEventListener("hashchange", refreshPacks);
     window.addEventListener("focus", refreshPacks);
     document.addEventListener("visibilitychange", refreshPacks);
