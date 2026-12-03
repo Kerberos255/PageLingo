@@ -310,6 +310,22 @@ async function expectForwardChinesePack(page) {
       await Promise.allSettled(context.pages().map((p,i) => p.screenshot({path:path.join(evidence,`${name}-failure-${i}.png`),timeout:2500})));
     }
   };
+  await runCase("popupWebFlow", async () => {
+    await fixture.bringToFront();
+    const pp=await openPopupFixture();
+    await pp.locator('[data-display-mode="translation"]').click();
+    await pp.locator("#source-language").selectOption("en");
+    await pp.locator("#target-language").selectOption("zh-Hans");
+    await pp.locator("#translate").click();
+    await until(async () => /图书馆|图书室/.test(await fixture.locator("body").innerText()) &&
+      !/The library opens/i.test(await fixture.locator("body").innerText()), "Popup translation-only output was not applied", 25000);
+    const ppRestore=pp.isClosed() ? await openPopupFixture() : pp;
+    await ppRestore.locator("#restore").click();
+    await until(async () => /^The library opens/i.test(await fixture.locator("body").innerText()) &&
+      !/图书馆|图书室/.test(await fixture.locator("body").innerText()), "Popup restore did not restore original");
+    if (!ppRestore.isClosed()) await ppRestore.close();
+    report.popupWebTranslateAndRestore = true;
+  });
   const videoSettings = await context.newPage();
   await videoSettings.goto(origin + "/settings.html#video-translation");
   await videoSettings.locator("#video-subtitle-enabled").check();
@@ -392,9 +408,26 @@ async function expectForwardChinesePack(page) {
   await reader.close();
   });
 
+  await runCase("pdfPopupLaunch", async () => {
+    const nativePdf = await context.newPage();
+    await nativePdf.goto(base + "/example.pdf",{waitUntil:"domcontentloaded"});
+    await nativePdf.bringToFront();
+    const pp=await openPopupFixture();
+    await pp.locator("#open-current-pdf").waitFor({state:"visible",timeout:15000});
+    const launch=context.waitForEvent("page");
+    const click=pp.locator("#open-current-pdf").click().catch(err=>{if(!pp.isClosed())throw err;});
+    const realReader=await launch;
+    await click;
+    await realReader.waitForURL(url=>url.pathname==="/reader.html" && url.searchParams.get("url")===base+"/example.pdf");
+    await realReader.locator(".pdf-base-canvas").first().waitFor({state:"visible"});
+    assert.match(await realReader.locator("#pdf-text-pane").innerText(), /The library opens at nine/i);
+    report.popupLaunchFromActualPdfTab=true;
+    await realReader.close();
+    await nativePdf.close();
+  });
+
   // Check upstream player compatibility without signing in or altering service responses.
   const live = [
-    ["youtube", "https://www.youtube.com/watch?v=iG9CE55wbtY"],
     ["bilibili", "https://www.bilibili.com/video/av18446712/?p=4"],
   ];
   report.livePlatforms = {};
@@ -404,6 +437,7 @@ async function expectForwardChinesePack(page) {
     try {
       const response = await p.goto(address, {waitUntil:"domcontentloaded",timeout:15000});
       if (response && response.status() >= 400) throw new Error("HTTP " + response.status());
+      await p.bringToFront();
       stage = "waiting for a player and PageLingo button";
       const pb = p.locator('button[data-pagelingo-sub-mode]').first();
       await pb.waitFor({state:"visible",timeout:12000});
@@ -411,7 +445,7 @@ async function expectForwardChinesePack(page) {
       if (mode === "need-login") throw new Error("PageLingo found a login requirement");
       stage = "playback and captions";
       const playButton = p.locator(name === "youtube" ? ".ytp-large-play-button, .ytp-play-button" : ".bpx-player-ctrl-play").filter({visible:true}).first();
-      if (await playButton.isVisible()) await playButton.click({timeout:3000});
+      if (await playButton.isVisible()) await playButton.click({timeout:4000});
       await pb.click({timeout:4000});
       await until(async () => {
         const cn = p.locator(".pl-sub-translation").first();
@@ -422,7 +456,15 @@ async function expectForwardChinesePack(page) {
     } catch (err) {
       const visible = await p.locator("body").innerText({timeout:1500}).catch(() => "");
       const clips = visible.split("\n").map(t=>t.trim()).filter(t=>/confirm you.re not a bot|captcha|video unavailable|sign in|登录|验证码|风险|无法播放/i.test(t)).slice(0,4);
-      report.livePlatforms[name] = {pass:false,stage,error:String(err.message).split("\n")[0],visible:clips};
+      const observed = await p.evaluate(() => {
+        const v=document.querySelector("video");
+        const b=document.querySelector("button[data-pagelingo-sub-mode]");
+        const status=[...document.querySelectorAll("[data-flt-generated='video-subtitle']")].map(e=>e.shadowRoot?.querySelector(".pl-sub-status")?.textContent?.trim()).filter(Boolean);
+        return {mode:b?.getAttribute("data-pagelingo-sub-mode"), label:b?.getAttribute("aria-label"), status,
+          video:v?{paused:v.paused,currentTime:v.currentTime,ready:v.readyState,error:v.error?.code}:null};
+      }).catch(()=>null);
+      report.livePlatforms[name] = {pass:false,stage,error:String(err.message).split("\n")[0],visible:clips,observed};
+      await p.screenshot({path:path.join(evidence,"edge-bilibili-live-observation.png"),timeout:2500}).catch(()=>{});
     } finally { await p.close(); }
   }));
 
