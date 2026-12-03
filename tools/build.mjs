@@ -114,7 +114,7 @@ if (edge) {
       .replaceAll('<body>', file === "settings.html" ? '<body class="edge-settings">' : '<body>')
       .replaceAll('class="setting-row"><label for="active-engine-select"', 'class="setting-row active-engine-row"><label for="active-engine-select"')
       .replaceAll("本地引擎在 Firefox 内翻译。选择微软 / Google 翻译或外部 API 引擎时，待译文字会发送给对应服务。",
-        "PageLingo 在本机离线翻译，不会向翻译服务发送待译文字。<br>选择微软 / Google 翻译或外部 API 引擎时，待译文字会发送给对应服务。")
+        "PageLingo 在本机离线翻译，不发送待译文字。<br>使用微软、Google 或外部 API 时，文字会发给对应服务。")
       .replaceAll("Firefox", "Edge");
     await writeFile(filepath(file), editionHtml
       .split("\n")

@@ -205,7 +205,21 @@ async function expectForwardChinesePack(page) {
   assert.equal(await fixture.locator("strong").count() > 0, true);
   report.firstRunOfficialModel = true;
   report.webpage = true;
+  const packDiag = (await send(settings, { type: "get-language-catalog" }))?.catalog?.packs?.find(p => p.language === "zh-Hans");
+  console.log("Chinese pack after first page:", JSON.stringify(packDiag));
+  assert.equal(packDiag?.partial, true, "The backend catalog must report a cached forward direction");
+  const freshlyOpenedSettings = await context.newPage();
+  await freshlyOpenedSettings.goto(origin + "/settings.html#languages");
+  await expectForwardChinesePack(freshlyOpenedSettings);
+  await freshlyOpenedSettings.close();
   await settings.bringToFront();
+  console.log("Already-open settings state:", JSON.stringify(await settings.evaluate(() => ({
+    hidden: document.hidden,
+    focused: document.hasFocus(),
+    edge: globalThis.pageLingoEdge,
+    hash: location.hash,
+    renderedList: document.querySelector("#language-pack-list")?.textContent,
+  }))));
   await expectForwardChinesePack(settings);
   assert.equal(await settings.evaluate(() => performance.timeOrigin), settingsTimeOrigin, "Already-open settings must refresh without reloading");
   await settings.screenshot({ path: path.join(evidence, "edge-language-packs-after-translation.png") });
