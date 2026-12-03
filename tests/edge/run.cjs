@@ -208,6 +208,19 @@ async function expectForwardChinesePack(page) {
   const fixture = await context.newPage();
   await fixture.goto(base + "/first");
   await fixture.waitForLoadState("domcontentloaded");
+  await fixture.bringToFront();
+  await settings.evaluate(() => chrome.storage.local.set({ targetLanguage: "zh-Hans" }));
+  async function openPopupFixture() {
+    const opened = context.waitForEvent("page");
+    await settings.evaluate(url => chrome.tabs.create({ url, active: false }), origin + "/popup.html");
+    return opened;
+  }
+  const coldPopup = await openPopupFixture();
+  const prompt = coldPopup.locator("#offline-pack-hint");
+  await prompt.waitFor({ state: "visible", timeout: 20000 });
+  assert.equal(await prompt.innerText(), "首次翻译会自动下载语言包，需联网。");
+  await coldPopup.screenshot({ path: path.join(evidence, "edge-first-local-translation-hint.png") });
+  await coldPopup.close();
   await expectNativePageMenu(fixture, "翻译文字", "before");
   const update = await sendToPage(settings, fixture.url(), {
     type:"translate-page", sourceLanguage:"en", targetLanguage:"zh-Hans",
@@ -217,6 +230,11 @@ async function expectForwardChinesePack(page) {
   assert.equal(await fixture.locator("strong").count() > 0, true);
   report.firstRunOfficialModel = true;
   report.webpage = true;
+  const warmPopup = await openPopupFixture();
+  await warmPopup.locator("#site-auto-hint").filter({ hasText: "127.0.0.1" }).waitFor({timeout:15000});
+  assert.equal(await warmPopup.locator("#offline-pack-hint").isVisible(), false, "Cached routes do not show the first download hint");
+  await warmPopup.close();
+  report.firstLocalPackHint = true;
   const packDiag = (await send(settings, { type: "get-language-catalog" }))?.catalog?.packs?.find(p => p.language === "zh-Hans");
   console.log("Chinese pack after first page:", JSON.stringify(packDiag));
   assert.equal(packDiag?.partial, true, "The backend catalog must report a cached forward direction");

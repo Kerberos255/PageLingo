@@ -1,4 +1,4 @@
-import { localTranslationEngineLabel } from "./shared/edition";
+import { isEdgeEdition, localTranslationEngineLabel } from "./shared/edition";
 import {
   isSiteListed,
   languageLabel,
@@ -32,6 +32,8 @@ import { parseHtmlBody } from "./shared/html-parser";
 import { protectLeadingListMarkerText, restoreLeadingListMarkerText } from "./core/list-marker-preserve";
 
 const statusEl = document.querySelector<HTMLElement>("#status");
+const offlinePackHint = isEdgeEdition() ? document.querySelector<HTMLElement>("#offline-pack-hint") : null;
+let packHintCheck = 0;
 const translate = document.querySelector<HTMLButtonElement>("#translate");
 const restore = document.querySelector<HTMLButtonElement>("#restore");
 const settingsButton = document.querySelector<HTMLButtonElement>("#settings");
@@ -272,7 +274,23 @@ async function routeSupported(source: string, target: string): Promise<boolean> 
   return response?.ok === true && response.supported === true;
 }
 
+async function showOfflinePackHint(source: string, target: string, check: number): Promise<void> {
+  if (!offlinePackHint || activeEngineId !== LOCAL_TRANSLATION_ENGINE_ID) return;
+  try {
+    const result = await sendRuntimeMessage<{ ok?: boolean; ready?: boolean }>({
+      type: "is-translation-ready", sourceLanguage: source, targetLanguage: target,
+    });
+    if (check === packHintCheck && activeEngineId === LOCAL_TRANSLATION_ENGINE_ID) {
+      offlinePackHint.hidden = !(result?.ok === true && result.ready === false);
+    }
+  } catch {
+    // The hint is optional; translation remains available.
+  }
+}
+
 async function refreshLanguage(): Promise<void> {
+  const check = ++packHintCheck;
+  if (offlinePackHint) offlinePackHint.hidden = true;
   currentHostname = "";
   currentTabUrl = "";
   try {
@@ -289,7 +307,9 @@ async function refreshLanguage(): Promise<void> {
 
     const source = sourceSelect?.value === "auto" ? detectedCode : sourceSelect?.value;
     const target = targetSelect?.value;
-    if (source && target && source !== target && !await routeSupported(source, target)) {
+    const supported = source && target && source !== target ? await routeSupported(source, target) : null;
+    if (check === packHintCheck && source && target && supported === true) void showOfflinePackHint(source, target, check);
+    if (source && target && supported === false) {
       if (statusEl) statusEl.textContent = `暂不支持 ${languageLabel(source)} → ${languageLabel(target)}`;
     } else if (statusEl && statusEl.textContent?.startsWith("暂不支持")) {
       statusEl.textContent = "";
@@ -330,6 +350,11 @@ async function send(type: "translate-page" | "restore-page"): Promise<void> {
     if (type === "translate-page") {
       pageTranslated = totalCount > 0 || pageTranslated;
       engineSwitchedSinceTranslate = false;
+      const source = sourceSelect?.value === "auto" ? detectedCode : sourceSelect?.value;
+      const target = targetSelect?.value;
+      if (offlinePackHint && !offlinePackHint.hidden && source && target) {
+        void showOfflinePackHint(source, target, ++packHintCheck);
+      }
     } else {
       pageTranslated = false;
       engineSwitchedSinceTranslate = false;
