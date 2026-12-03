@@ -796,6 +796,30 @@ textarea { resize: vertical; min-height: 76px; line-height: 1.5; }
   color: var(--accent);
 }
 
+/* Explicit settings baseline for the Edge package, including form controls. */
+body.edge-settings { font-size: 14px; }
+.edge-settings .section-heading p,
+.edge-settings .pack-download-row :is(select, button) { font-size: 14px; }
+
+.edge-settings .active-engine-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(43%, 300px));
+}
+.edge-settings .active-engine-row > label { min-width: 0; }
+.edge-settings .active-engine-controls {
+  min-width: 0;
+  justify-content: flex-end;
+}
+.edge-settings .active-engine-controls select {
+  min-width: 0;
+  width: 100%;
+  font-size: 14px;
+}
+@media (max-width: 680px) {
+  .edge-settings .active-engine-row { grid-template-columns: minmax(0, 1fr); }
+  .edge-settings .active-engine-controls { justify-content: flex-start; }
+}
+
 .engine-model-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

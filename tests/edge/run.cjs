@@ -169,6 +169,16 @@ const sendToPage = (settings, url, message) => settings.evaluate(async ({url, me
 const send = (page, message) => page.evaluate(m => chrome.runtime.sendMessage(m), message);
 const translate = (page, html) => send(page, { type: "translate-html", request: { html, sourceLanguage: "en", targetLanguage: "zh-Hans", engineId, bypassCache: true } });
 
+async function expectForwardChinesePack(page) {
+  const row = page.locator("#language-pack-list .pack-item").filter({
+    has: page.getByText("简体中文", { exact: true }),
+  });
+  await row.getByText("单向可用", { exact: true }).waitFor({ timeout: 20000 });
+  assert.match(await row.locator("small").innerText(), /^English → 简体中文 · /);
+  assert.equal(await row.getByRole("button", { name: "下载反向", exact: true }).count(), 1);
+  assert.equal(await page.locator('#language-pack-select option[value="zh-Hans"]').count(), 0);
+}
+
 (async () => {
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -176,12 +186,12 @@ const translate = (page, html) => send(page, { type: "translate-html", request: 
   await install(mgmt);
   const origin = await serviceWorkerOrigin();
   const settings = await context.newPage();
-  await settings.goto(origin + "/settings.html");
+  await settings.goto(origin + "/settings.html#languages");
   assert.equal((await send(settings, {type:"ping-backend"}))?.ok, true, "production worker -> offscreen -> worker");
   assert.equal((await send(settings, {type:"get-translation-engines"}))?.state?.activeEngineId, engineId);
-  const out = await translate(settings, "The library opens at nine in the morning.");
-  assert(out?.ok && /[\u3400-\u9fff]/.test(out.html), "First-run official model path: " + JSON.stringify(out));
-  report.firstRunOfficialModel = true;
+  await settings.getByText("暂无已下载语言包", { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await settings.locator('#language-pack-select option[value="zh-Hans"]').count(), 1);
+  const settingsTimeOrigin = await settings.evaluate(() => performance.timeOrigin);
 
   const fixture = await context.newPage();
   await fixture.goto(base + "/first");
@@ -193,7 +203,13 @@ const translate = (page, html) => send(page, { type: "translate-html", request: 
   assert(update?.ok !== false, JSON.stringify(update));
   await fixture.waitForFunction(() => /[\u3400-\u9fff]/.test(document.querySelector("p").textContent), undefined, {timeout: 45000});
   assert.equal(await fixture.locator("strong").count() > 0, true);
+  report.firstRunOfficialModel = true;
   report.webpage = true;
+  await settings.bringToFront();
+  await expectForwardChinesePack(settings);
+  assert.equal(await settings.evaluate(() => performance.timeOrigin), settingsTimeOrigin, "Already-open settings must refresh without reloading");
+  await settings.screenshot({ path: path.join(evidence, "edge-language-packs-after-translation.png") });
+  report.languagePackRefresh = true;
   await expectNativePageMenu(fixture, "显示原文", "translated");
   const untranslated = await context.newPage();
   await untranslated.goto(base + "/offline");
@@ -240,7 +256,8 @@ const translate = (page, html) => send(page, { type: "translate-html", request: 
   const start = await context.newPage();
   const restartedOrigin = await serviceWorkerOrigin();
   assert.equal(restartedOrigin, origin);
-  await start.goto(origin + "/settings.html");
+  await start.goto(origin + "/settings.html#languages");
+  await expectForwardChinesePack(start);
   const cached = await translate(start, 'You can <a href="/help">read the instructions</a> before you start.');
   assert(cached?.ok && /[\u3400-\u9fff]/.test(cached.html) && cached.html.includes('href="/help"'), "Offline cached model + link: " + JSON.stringify(cached));
   report.offlineRestart = true;

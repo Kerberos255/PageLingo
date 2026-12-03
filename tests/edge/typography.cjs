@@ -15,11 +15,15 @@ const selectors = {
 
 // Render shipped HTML and CSS without running extension scripts on the fixture origin.
 const server = http.createServer(async (request, response) => {
-  const parts = /^\/(edge|firefox)\/([\w-]+\.(?:html|css))$/.exec(request.url);
+  const parts = /^\/(edge|firefox)\/([\w-]+\.(?:html|css)|icons\/pagelingo\.png)$/.exec(request.url);
   if (!parts) return response.writeHead(404).end();
   const [, browser, file] = parts;
   const html = file.endsWith(".html");
   try {
+    if (file.endsWith(".png")) {
+      response.writeHead(200, { "Content-Type": "image/png" }).end(await fs.readFile(path.join(builds[browser], file)));
+      return;
+    }
     const content = await fs.readFile(path.join(builds[browser], file), "utf8");
     response.writeHead(200, { "Content-Type": (html ? "text/html" : "text/css") + "; charset=utf-8" })
       .end(html ? content.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "") : content);
@@ -53,6 +57,40 @@ async function capture(kind, browser) {
         const content = await page.locator(view === "popup" ? "body" : "#languages").textContent();
         assert.doesNotMatch(content, /(?:Firefox|Edge) (?:本地翻译|翻译语言包)/);
         assert.match(content, view === "popup" ? /PageLingo 本地翻译/ : /PageLingo 可在本机离线翻译/);
+      }
+    }
+    if (kind === "edge") {
+      for (const width of [1280, 900, 390]) {
+        await page.setViewportSize({ width, height: 850 });
+        const response = await page.goto("http://127.0.0.1:" + server.address().port + "/edge/settings.html");
+        assert.equal(response.status(), 200);
+        const view = await page.evaluate(() => {
+          document.querySelectorAll(".settings-page").forEach(el => el.classList.toggle("active", el.id === "engine"));
+          document.querySelectorAll(".nav-item").forEach(el => el.classList.toggle("active", el.dataset.settingsPage === "engine"));
+          const row = document.querySelector(".active-engine-row");
+          const label = row.querySelector("label");
+          const description = label.querySelector("small");
+          const control = row.querySelector("select");
+          const option = document.createElement("option");
+          option.textContent = "PageLingo 本地翻译";
+          control.append(option);
+          const button = row.querySelector("#edge-revoke-consent");
+          button.hidden = false;
+          const l = label.getBoundingClientRect();
+          const c = control.getBoundingClientRect();
+          return {
+            lineBreaks: description.querySelectorAll("br").length,
+            selectFont: getComputedStyle(control).fontSize,
+            layoutIsSideBySide: c.left >= l.right,
+            layoutIsStacked: c.top >= l.bottom,
+            rowFits: row.scrollWidth <= row.clientWidth + 1,
+          };
+        });
+        assert.equal(view.lineBreaks, 1, "Split local and remote engine instructions");
+        assert.equal(view.selectFont, "14px");
+        assert(view.rowFits, width + "px row overflows");
+        assert(width > 680 ? view.layoutIsSideBySide : view.layoutIsStacked, width + "px engine controls layout");
+        await page.screenshot({ path: path.join(evidence, "type-edge-engine-" + width + ".png") });
       }
     }
     return metrics;

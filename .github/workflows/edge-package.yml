@@ -61,3 +61,38 @@ jobs:
           name: pagelingo-edge-1.1.7
           path: artifacts/edge/
           if-no-files-found: error
+
+  windows-typography:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build:edge
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compare Edge and Firefox settings on Windows
+        run: |
+          $browserTools = Join-Path $env:RUNNER_TEMP "browser-tools"
+          npm install --prefix $browserTools --no-save --no-package-lock playwright@1.58.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $browserTools "node_modules/.bin/playwright.cmd") install firefox
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PLAYWRIGHT_PATH = Join-Path $browserTools "node_modules/playwright"
+          node tests/edge/typography.cjs dist-edge dist
+      - name: Upload Windows screenshots and computed font metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-typography-evidence
+          path: artifacts/edge-evidence/
+          if-no-files-found: ignore
