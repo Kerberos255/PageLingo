@@ -107,11 +107,16 @@ if (edge) {
   await writeFile(filepath("manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   for (const file of ["settings.html", "popup.html"]) {
     const html = await readFile(filepath(file), "utf8");
-    const editionHtml = html.replaceAll("Firefox", "Edge");
+    const editionHtml = html
+      .replaceAll("Firefox 本地翻译", "PageLingo 本地翻译")
+      .replaceAll("Firefox 翻译语言包", "下载语言包")
+      .replace("选择需要的语言，下载后会出现在“已下载语言包”中。", "选择语言并下载后，PageLingo 可在本机离线翻译。")
+      .replace("本地引擎在 Firefox 内翻译。", "PageLingo 在本机离线翻译，不会向翻译服务发送待译文字。")
+      .replaceAll("Firefox", "Edge");
     await writeFile(filepath(file), editionHtml
       .split("\n")
       .map((line) => line.includes('id="model-update-policy"')
-        ? '<div class="setting-row"><strong>语言包更新</strong><span>已校验的模型随 Edge 扩展版本更新</span></div>'
+        ? '<div class="setting-row"><strong>语言包更新</strong><span>语言包随 PageLingo 扩展更新</span></div>'
         : line.includes('id="check-model-updates"') ? "" : line)
       .join("\n"));
   }

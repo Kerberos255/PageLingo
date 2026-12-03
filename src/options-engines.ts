@@ -1,4 +1,4 @@
-import { browserProduct, isEdgeEdition } from "./shared/edition";
+import { localTranslationEngineLabel, isEdgeEdition } from "./shared/edition";
 import { sendRuntimeMessage } from "./shared/runtime-message";
 import { requestExternalAuthenticationConsent, requestExternalTranslationConsent, revokeEdgeExternalConsent } from "./shared/data-consent";
 import {
@@ -216,7 +216,7 @@ function renderActiveSelect(): void {
   if (!activeSelect) return;
   activeSelect.replaceChildren();
   const builtins: Array<{ id: string; label: string }> = [
-    { id: LOCAL_TRANSLATION_ENGINE_ID, label: `${browserProduct} 本地翻译` },
+    { id: LOCAL_TRANSLATION_ENGINE_ID, label: localTranslationEngineLabel },
     { id: BUILTIN_MICROSOFT_ENGINE_ID, label: "微软翻译" },
     { id: BUILTIN_GOOGLE_ENGINE_ID, label: "Google 翻译" },
   ];
@@ -325,7 +325,7 @@ async function setActive(id: string): Promise<void> {
     await requestState({ type: "set-active-translation-engine", id });
     notify(
       id === LOCAL_TRANSLATION_ENGINE_ID
-        ? `已切换到 ${browserProduct} 本地翻译`
+        ? `已切换到 ${localTranslationEngineLabel}`
         : id === BUILTIN_MICROSOFT_ENGINE_ID
           ? "已切换到微软翻译"
           : id === BUILTIN_GOOGLE_ENGINE_ID

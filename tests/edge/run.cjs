@@ -153,8 +153,10 @@ async function expectNativePageMenu(page, expected, label) {
       const ocr = execFileSync("tesseract", [png, "stdout", "-l", "eng+chi_sim", "--psm", "11"],
         { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 });
       fs.writeFileSync(png.replace(/\.png$/, ".txt"), ocr);
-      return ocr.split("\n").some(line =>
-        /pagelingo/i.test(line.replace(/\s/g, "")) && line.replace(/\s/g, "").includes(expected));
+      // Tesseract can split the brand and the Chinese action into adjacent lines
+      // and miss the first glyph in 显示原文 at this small native menu size.
+      const action = expected === "显示原文" ? "显?示原文" : expected;
+      return new RegExp("PageLingo[·•:.-]?" + action, "i").test(ocr.replace(/\s/g, ""));
     } finally {
       execFileSync("xdotool", ["key", "Escape"], { timeout: 3000 });
     }

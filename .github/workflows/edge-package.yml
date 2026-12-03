@@ -42,6 +42,12 @@ jobs:
           PLAYWRIGHT_PATH: ${{ runner.temp }}/browser-tools/node_modules/playwright
         run: |
           xvfb-run -a -s '-screen 0 1440x1000x24' sh -c 'openbox >/tmp/pagelingo-openbox.log 2>&1 & node tests/edge/run.cjs "$(pwd)/000-edge-package"'
+      - name: Compare packaged typography in Edge and Firefox
+        env:
+          PLAYWRIGHT_PATH: ${{ runner.temp }}/browser-tools/node_modules/playwright
+        run: |
+          "$RUNNER_TEMP/browser-tools/node_modules/.bin/playwright" install --with-deps firefox
+          node tests/edge/typography.cjs "$(pwd)/000-edge-package" "$(pwd)/dist"
       - name: Upload browser evidence
         if: always()
         uses: actions/upload-artifact@v4

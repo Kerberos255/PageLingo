@@ -1,4 +1,4 @@
-import { browserProduct } from "./shared/edition";
+import { localTranslationEngineLabel } from "./shared/edition";
 import {
   isSiteListed,
   languageLabel,
@@ -135,7 +135,7 @@ function setActiveTab(tabName: "page" | "text"): void {
 }
 
 function engineLabel(id: string): string {
-  if (id === LOCAL_TRANSLATION_ENGINE_ID) return `${browserProduct} 本地翻译`;
+  if (id === LOCAL_TRANSLATION_ENGINE_ID) return localTranslationEngineLabel;
   if (id === BUILTIN_MICROSOFT_ENGINE_ID) return "微软翻译";
   if (id === BUILTIN_GOOGLE_ENGINE_ID) return "Google 翻译";
   return configuredEngines.find((item) => item.id === id)?.name ?? "外部引擎";
@@ -148,7 +148,7 @@ function renderEngineSelect(): void {
   }
   engineSelect.replaceChildren();
   const builtins: Array<{ id: string; label: string }> = [
-    { id: LOCAL_TRANSLATION_ENGINE_ID, label: `${browserProduct} 本地翻译` },
+    { id: LOCAL_TRANSLATION_ENGINE_ID, label: localTranslationEngineLabel },
     { id: BUILTIN_MICROSOFT_ENGINE_ID, label: "微软翻译" },
     { id: BUILTIN_GOOGLE_ENGINE_ID, label: "Google 翻译" },
   ];
