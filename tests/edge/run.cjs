@@ -76,10 +76,21 @@ async function launch(offline) {
 
 async function install(page) {
   await page.goto("edge://extensions/");
-  const dev = page.getByText("Developer mode", { exact: true }).first();
-  await dev.click({ timeout: 12000 });
-  const load = page.getByRole("button", { name: "Load unpacked", exact: true });
-  const open = load.click({ timeout: 12000 });
+  const snapshot = () => page.locator("body").ariaSnapshot({ timeout: 5000 });
+  fs.writeFileSync(path.join(evidence, "edge-management-before.txt"), await snapshot());
+  const load = page.locator("#loadUnpacked").or(page.getByText(/^Load unpacked(?: extension)?$/i)).first();
+  if (!(await load.isVisible())) {
+    const dev = page.locator("#devMode").or(page.getByRole("switch", {name: /Developer mode/i})).first();
+    if (await dev.count()) {
+      await dev.click({timeout: 12000});
+    } else {
+      await page.getByText("Developer mode", {exact:true}).first().click({timeout: 12000});
+    }
+  }
+  fs.writeFileSync(path.join(evidence, "edge-management-after.txt"), await snapshot());
+  await load.waitFor({state:"visible",timeout:12000});
+  // Register rejection immediately while the browser presents the native chooser.
+  const open = load.click({ timeout: 12000 }).then(() => null, (error) => error);
   const dialog = await until(() => {
     try {
       return execFileSync("xdotool", ["search", "--onlyvisible", "--name", "Select.*(folder|extension|directory)|Load unpacked"], { encoding: "utf8" }).trim().split("\n").at(-1);
@@ -91,7 +102,8 @@ async function install(page) {
   await pause(750);
   const active = execFileSync("xdotool", ["getactivewindow"], { encoding: "utf8" }).trim();
   if (active === dialog) execFileSync("xdotool", ["key", "--window", dialog, "Return"]);
-  await open;
+  const openError = await open;
+  if (openError) throw openError;
   await page.getByText("PageLingo", {exact: true}).first().waitFor({timeout: 20000});
   await page.screenshot({ path: path.join(evidence, "edge-extension.png") });
 }
@@ -170,6 +182,7 @@ const translate = (page, html) => send(page, { type: "translate-html", request: 
   report.offlineRestart = true;
 })().catch(async error => {
   console.error(error);
+  if (context) console.error(await context.pages()[0]?.locator("body").ariaSnapshot({timeout:4000}).catch(() => ""));
   if (context) {
     await Promise.allSettled(context.pages().map((p,i) => p.screenshot({path:path.join(evidence,`failure-${i}.png`),timeout:3000})));
   }
