@@ -1,0 +1,46 @@
+name: Exact Edge delivery full user-flow regression
+on:
+  push:
+    branches: [qa/edge-full-regression-20261203]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  edge-full:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download the existing exact user delivery artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: pagelingo-edge-1.1.7
+          path: input-package
+          github-token: ${{ github.token }}
+          run-id: 47110088457
+      - name: Verify the delivered archive and make video fixture
+        run: |
+          echo 'bf1bb5e2407313e28e78dea0217b78d4aa48f7bb349ffc2573c477687aa2a956  input-package/pagelingo-edge-1.1.7.zip' | sha256sum --check --strict
+          unzip -q input-package/pagelingo-edge-1.1.7.zip -d 000-edge-package
+          # The unpacked directory must be the first visible directory in the Edge native chooser.
+          mv input-package "$RUNNER_TEMP/input-package"
+          mkdir -p edge-qa-fixtures
+          ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=darkblue:s=640x360:d=11:r=12 -c:v libvpx-vp9 -deadline realtime -y edge-qa-fixtures/clip.webm
+      - name: Install Microsoft Edge and browser tools
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser-tools" --no-save --no-package-lock playwright@1.58.2
+          "$RUNNER_TEMP/browser-tools/node_modules/.bin/playwright" install msedge
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xdotool imagemagick openbox fonts-noto-cjk tesseract-ocr tesseract-ocr-chi-sim
+      - name: Verify shipped archive in real Microsoft Edge
+        env:
+          PLAYWRIGHT_PATH: ${{ runner.temp }}/browser-tools/node_modules/playwright
+        run: xvfb-run -a -s '-screen 0 1440x1000x24' sh -c 'openbox >/tmp/pagelingo-openbox.log 2>&1 & node tests/edge/full-regression.cjs "$(pwd)/000-edge-package"'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-edge-regression-evidence
+          path: artifacts/edge-evidence/
+          if-no-files-found: ignore
