@@ -128,7 +128,7 @@ const translate = (page, html) => send(page, { type: "translate-html", request: 
     return chrome.tabs.sendMessage(tab.id, {type:"translate-page", sourceLanguage:"en", targetLanguage:"zh-Hans"}, {frameId:0});
   }, base + "/first");
   assert(update?.ok !== false, JSON.stringify(update));
-  await fixture.waitForFunction(() => /[\u3400-\u9fff]/.test(document.querySelector("p").textContent), {timeout: 45000});
+  await fixture.waitForFunction(() => /[\u3400-\u9fff]/.test(document.querySelector("p").textContent), undefined, {timeout: 45000});
   assert.equal(await fixture.locator("strong").count() > 0, true);
   report.webpage = true;
 
@@ -151,7 +151,7 @@ const translate = (page, html) => send(page, { type: "translate-html", request: 
   assert.deepEqual(pdfInfo, {ok:true,binary:true,header:"%PDF-"});
   const reader = await context.newPage();
   await reader.goto(origin + "/reader.html?url=" + encodeURIComponent(base + "/example.pdf"));
-  await reader.waitForFunction(() => [...document.querySelectorAll("canvas")].some(c => c.width > 300 && c.height > 300), {timeout:45000});
+  await reader.waitForFunction(() => [...document.querySelectorAll("canvas")].some(c => c.width > 300 && c.height > 300), undefined, {timeout:45000});
   await reader.screenshot({ path: path.join(evidence,"edge-pdf.png") });
   report.pdf = true;
 

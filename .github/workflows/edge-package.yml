@@ -3,6 +3,8 @@ on:
   push:
     branches: [qa/pagelingo-edge]
   workflow_dispatch:
+  pull_request:
+    paths: [".github/workflows/edge-package.yml", "src/edge/**", "tests/edge/**"]
 permissions:
   contents: read
 jobs:
