@@ -1,30 +1,34 @@
 import { build } from "esbuild";
-import { cp, mkdir, readFile, rm } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
-await rm("dist", { recursive: true, force: true });
-await mkdir("dist", { recursive: true });
-await cp("public", "dist", { recursive: true });
-await mkdir("dist/vendor/bergamot", { recursive: true });
-await mkdir("dist/vendor/onnxruntime", { recursive: true });
-await mkdir("dist/vendor/pdfjs", { recursive: true });
+const edge = process.argv.includes("--edge");
+const dist = edge ? "dist-edge" : "dist";
+const target = [edge ? "edge148" : "firefox142"];
+const filepath = (file) => `${dist}/${file}`;
+await rm(dist, { recursive: true, force: true });
+await mkdir(dist, { recursive: true });
+await cp("public", dist, { recursive: true });
+await mkdir(filepath("vendor/bergamot"), { recursive: true });
+await mkdir(filepath("vendor/onnxruntime"), { recursive: true });
+await mkdir(filepath("vendor/pdfjs"), { recursive: true });
 await Promise.all([
-  cp("vendor/bergamot/bergamot-translator.js", "dist/vendor/bergamot/bergamot-translator.js"),
-  cp("vendor/bergamot/bergamot-translator-v4.wasm", "dist/vendor/bergamot/bergamot-translator.wasm"),
-  cp("vendor/bergamot/LICENSE", "dist/vendor/bergamot/LICENSE"),
-  cp("node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs", "dist/vendor/onnxruntime/ort-wasm-simd-threaded.mjs"),
-  cp("node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm", "dist/vendor/onnxruntime/ort-wasm-simd-threaded.wasm"),
-  cp("node_modules/pdfjs-dist/build/pdf.worker.mjs", "dist/vendor/pdfjs/pdf.worker.mjs"),
-  cp("node_modules/pdfjs-dist/cmaps", "dist/vendor/pdfjs/cmaps", { recursive: true }),
-  cp("node_modules/pdfjs-dist/standard_fonts", "dist/vendor/pdfjs/standard_fonts", { recursive: true }),
-  cp("THIRD_PARTY_NOTICES.md", "dist/THIRD_PARTY_NOTICES.md"),
-  cp("LICENSE.md", "dist/LICENSE.md"),
-  cp("PRIVACY.md", "dist/PRIVACY.md"),
+  cp("vendor/bergamot/bergamot-translator.js", filepath("vendor/bergamot/bergamot-translator.js")),
+  cp("vendor/bergamot/bergamot-translator-v4.wasm", filepath("vendor/bergamot/bergamot-translator.wasm")),
+  cp("vendor/bergamot/LICENSE", filepath("vendor/bergamot/LICENSE")),
+  cp("node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs", filepath("vendor/onnxruntime/ort-wasm-simd-threaded.mjs")),
+  cp("node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm", filepath("vendor/onnxruntime/ort-wasm-simd-threaded.wasm")),
+  cp("node_modules/pdfjs-dist/build/pdf.worker.mjs", filepath("vendor/pdfjs/pdf.worker.mjs")),
+  cp("node_modules/pdfjs-dist/cmaps", filepath("vendor/pdfjs/cmaps"), { recursive: true }),
+  cp("node_modules/pdfjs-dist/standard_fonts", filepath("vendor/pdfjs/standard_fonts"), { recursive: true }),
+  cp("THIRD_PARTY_NOTICES.md", filepath("THIRD_PARTY_NOTICES.md")),
+  cp("LICENSE.md", filepath("LICENSE.md")),
+  cp("PRIVACY.md", filepath("PRIVACY.md")),
 ]);
 
 await build({
   entryPoints: {
-    background: "src/background.ts",
+    ...(edge ? {} : { background: "src/background-entry.ts" }),
     content: "src/content-entry.ts",
     popup: "src/popup.ts",
     options: "src/options.ts",
@@ -34,8 +38,9 @@ await build({
   bundle: true,
   format: "iife",
   charset: "utf8",
-  target: ["firefox142"],
-  outdir: "dist",
+  target,
+  ...(edge ? { inject: ["src/edge/install-browser.ts"] } : {}),
+  outdir: dist,
   sourcemap: false,
   minify: false,
   legalComments: "inline",
@@ -61,16 +66,38 @@ await build({
   platform: "browser",
   format: "esm",
   charset: "utf8",
-  target: ["firefox142"],
+  target,
   define: { require: "undefined" },
   plugins: [unminifiedOrtWasmPlugin],
-  outdir: "dist",
+  outdir: dist,
   sourcemap: false,
   minify: false,
   legalComments: "inline",
 });
 
-const ocrWorkerSource = await readFile("dist/image-ocr-worker.js", "utf8");
+const ocrWorkerSource = await readFile(filepath("image-ocr-worker.js"), "utf8");
 if (/sourceMappingURL=data:/i.test(ocrWorkerSource)) {
   throw new Error("Unexpected inline data sourceMappingURL in dist/image-ocr-worker.js");
+}
+
+if (edge) {
+  await build({
+    entryPoints: { "edge-background": "src/edge/service-worker.ts", "edge-offscreen": "src/edge/offscreen.ts" },
+    bundle: true, format: "iife", target, outdir: dist, charset: "utf8", minify: false, legalComments: "inline",
+  });
+  await writeFile(filepath("edge-offscreen.html"),
+    '<!doctype html><meta charset="utf-8"><title>PageLingo local processing</title><script src="edge-offscreen.js"></script>\n');
+  const manifest = JSON.parse(await readFile(filepath("manifest.json"), "utf8"));
+  delete manifest.browser_specific_settings;
+  manifest.permissions.push("offscreen");
+  manifest.minimum_chrome_version = "148";
+  manifest.message_serialization = "structured_clone";
+  manifest.description = "Local-first, layout-preserving webpage translation for Microsoft Edge.";
+  manifest.background = { service_worker: "edge-background.js" };
+  await writeFile(filepath("manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  for (const file of ["settings.html", "popup.html"]) {
+    const html = await readFile(filepath(file), "utf8");
+    await writeFile(filepath(file), html.replaceAll("Firefox", "Edge"));
+  }
+  await cp("PRIVACY-EDGE.md", filepath("PRIVACY.md"));
 }

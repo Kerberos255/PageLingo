@@ -1,3 +1,4 @@
+import { browserProduct } from "../shared/edition";
 import {
   getDocLayoutBundle,
   getImageOcrBundle,
@@ -419,7 +420,7 @@ export async function handleImageRuntimeMessage(
         ? message.profileId.trim()
         : settings.imageOcrProfileId;
       const status = await getImageOcrStatus(profileId);
-      if (!status.runtimeSupported) throw new Error("当前 Firefox 环境不支持本地文字识别");
+      if (!status.runtimeSupported) throw new Error(`当前 ${browserProduct} 环境不支持本地文字识别`);
       await getImageOcrBundle(profileId);
       return { ok: true, status: await getImageOcrStatus(settings.imageOcrProfileId) };
     } catch (error) {

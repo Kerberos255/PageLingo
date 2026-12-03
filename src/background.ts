@@ -452,14 +452,7 @@ async function installLatestPair(current: BergamotModelPair): Promise<BergamotMo
   return selected;
 }
 
-async function initializeFirstInstall(): Promise<void> {
-  const uiLanguage = browser.i18n.getUILanguage();
-  let accepted: string[] = [];
-  try {
-    accepted = await browser.i18n.getAcceptLanguages();
-  } catch {
-    accepted = [];
-  }
+async function initializeFirstInstall(uiLanguage: string, accepted: string[]): Promise<void> {
   const targetLanguage = choosePreferredTarget([...accepted, uiLanguage]);
   await browser.storage.local.set({ targetLanguage });
 
@@ -583,38 +576,49 @@ async function maybeRunStartupUpdate(): Promise<void> {
   await runScheduledModelUpdate();
 }
 
-browser.runtime.onInstalled.addListener((details) => {
-  void syncModelUpdateAlarm();
-  if (details.reason === "install") void initializeFirstInstall();
-});
+export async function initializeTranslationBackend(): Promise<void> {
+  await setUpdateState(await currentUpdateState());
+}
 
-browser.runtime.onStartup.addListener(() => {
-  void syncModelUpdateAlarm();
-  void maybeRunStartupUpdate();
-});
-
-browser.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === MODEL_UPDATE_ALARM) void runScheduledModelUpdate();
-});
-
-browser.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== "local" || !changes.modelUpdatePolicy) return;
-  void syncModelUpdateAlarm();
-  if (changes.modelUpdatePolicy.newValue !== "manual") void runScheduledModelUpdate();
-});
-
-browser.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== "local") return;
-  if (changes.activeTranslationEngineId || changes.translationEngines) {
-    translationEngineStatePromise = loadTranslationEngineState();
+export async function handleBackendEvent(event: string, payload?: unknown): Promise<void> {
+  if (event === "install") {
+    const { locale, accepted } = payload as { locale: string; accepted: string[] };
+    await initializeFirstInstall(locale, accepted);
   }
-});
+  if (event === "startup") await maybeRunStartupUpdate();
+  if (event === "model-update") await runScheduledModelUpdate();
+  if (event === "engine-settings") translationEngineStatePromise = loadTranslationEngineState();
+}
 
-void syncModelUpdateAlarm();
-void currentUpdateState().then((state) => setUpdateState(state));
-initializeImageTranslation();
+export function initializeBrowserControls(dispatch = handleBackendEvent): void {
+  browser.runtime.onInstalled.addListener((details) => {
+    void syncModelUpdateAlarm();
+    if (details.reason === "install") {
+      void browser.i18n.getAcceptLanguages().catch(() => []).then((accepted) =>
+        dispatch("install", { locale: browser.i18n.getUILanguage(), accepted }));
+    }
+  });
+  browser.runtime.onStartup.addListener(() => {
+    void syncModelUpdateAlarm();
+    void dispatch("startup");
+  });
+  browser.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === MODEL_UPDATE_ALARM) void dispatch("model-update");
+  });
+  browser.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== "local") return;
+    if (changes.modelUpdatePolicy) {
+      void syncModelUpdateAlarm();
+      if (changes.modelUpdatePolicy.newValue !== "manual") void dispatch("model-update");
+    }
+    if (changes.activeTranslationEngineId || changes.translationEngines) void dispatch("engine-settings");
+  });
+  void syncModelUpdateAlarm();
+  initializeImageTranslation();
+}
 
-browser.runtime.onMessage.addListener(async (message: RuntimeMessage, sender) => {
+export async function handleBackendMessage(message: RuntimeMessage, sender: browser.runtime.MessageSender): Promise<unknown> {
+  if (!message || typeof message.type !== "string") return undefined;
   const imageTask = handleImageRuntimeMessage(message, sender);
   const busyImageTask = message.type === "recognize-image"
     || message.type === "recognize-pdf-page"
@@ -861,4 +865,4 @@ browser.runtime.onMessage.addListener(async (message: RuntimeMessage, sender) =>
   }
 
   return undefined;
-});
+}

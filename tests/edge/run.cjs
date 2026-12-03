@@ -1,0 +1,182 @@
+const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+const { chromium } = require(process.env.PLAYWRIGHT_PATH || "playwright");
+
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), "pagelingo-edge-profile-"));
+const ext = path.resolve(process.argv[2]);
+const evidence = path.resolve("artifacts/edge-evidence");
+fs.mkdirSync(evidence, { recursive: true });
+const engineId = "firefox-local";
+const pages = {
+  "/first": '<p>The library opens at nine in the morning.</p><p>Please <strong>close the door</strong> before you leave.</p>',
+  "/offline": '<p>The train to the airport leaves at six thirty.</p><p>You can <a href="/help">read the instructions</a> before you start.</p>',
+};
+
+function pdf() {
+  const stream = "BT /F1 20 Tf 72 720 Td (The library opens at nine.) Tj ET";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+  ];
+  let source = "%PDF-1.4\n";
+  const offsets = objects.map((obj, i) => {
+    const offset = source.length;
+    source += `${i + 1} 0 obj\n${obj}\nendobj\n`;
+    return offset;
+  });
+  return source + `xref\n0 6\n0000000000 65535 f \n${offsets.map(o => String(o).padStart(10, "0") + " 00000 n \n").join("")}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${source.length}\n%%EOF\n`;
+}
+const pdfBytes = pdf();
+const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="120"><rect width="480" height="120" fill="white"/><text x="14" y="70" font-size="48" fill="black">Hello world</text></svg>';
+const server = http.createServer((req, res) => {
+  if (Object.hasOwn(pages, req.url)) {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="en"><title>PageLingo Edge test</title><body>${pages[req.url]}</body></html>`);
+  } else if (req.url === "/example.pdf") {
+    res.writeHead(200, { "content-type": "application/pdf" }).end(pdfBytes);
+  } else if (req.url === "/sample.svg") {
+    res.writeHead(200, { "content-type": "image/svg+xml" }).end(svg);
+  } else res.writeHead(404).end();
+});
+const report = {};
+let context;
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function until(fn, label, ms = 20000) {
+  for (const end = Date.now() + ms; Date.now() < end;) {
+    try {
+      const result = await fn();
+      if (result) return result;
+    } catch { /* UI not ready */ }
+    await pause(250);
+  }
+  throw new Error(label);
+}
+
+async function launch(offline) {
+  const args = ["--no-first-run", "--no-default-browser-check", "--window-size=1280,900"];
+  if (offline) args.push("--proxy-server=http://127.0.0.1:9876");
+  context = await chromium.launchPersistentContext(profile, {
+    channel: "msedge", headless: false, args,
+    ignoreDefaultArgs: ["--disable-extensions"],
+  });
+  const page = context.pages()[0] ?? await context.newPage();
+  page.on("pageerror", error => console.log("Page error:", error.message));
+  const agent = await page.evaluate(() => navigator.userAgent);
+  const version = agent.match(/Edg\/(\d+\.\d+\.\d+\.\d+)/)?.[1];
+  assert(version && Number(version.split(".")[0]) >= 148, "Expected Microsoft Edge 148 or newer: " + agent);
+  report.edgeVersion = version;
+  return page;
+}
+
+async function install(page) {
+  await page.goto("edge://extensions/");
+  const dev = page.getByText("Developer mode", { exact: true }).first();
+  await dev.click({ timeout: 12000 });
+  const load = page.getByRole("button", { name: "Load unpacked", exact: true });
+  const open = load.click({ timeout: 12000 });
+  const dialog = await until(() => {
+    try {
+      return execFileSync("xdotool", ["search", "--onlyvisible", "--name", "Select.*(folder|extension|directory)|Load unpacked"], { encoding: "utf8" }).trim().split("\n").at(-1);
+    } catch { return false; }
+  }, "Edge directory picker did not open");
+  execFileSync("xdotool", ["key", "--window", dialog, "ctrl+l"]);
+  execFileSync("xdotool", ["type", "--window", dialog, "--", ext]);
+  execFileSync("xdotool", ["key", "--window", dialog, "Return"]);
+  await pause(750);
+  const active = execFileSync("xdotool", ["getactivewindow"], { encoding: "utf8" }).trim();
+  if (active === dialog) execFileSync("xdotool", ["key", "--window", dialog, "Return"]);
+  await open;
+  await page.getByText("PageLingo", {exact: true}).first().waitFor({timeout: 20000});
+  await page.screenshot({ path: path.join(evidence, "edge-extension.png") });
+}
+
+async function serviceWorkerOrigin() {
+  const worker = context.serviceWorkers().find(w => w.url().endsWith("/edge-background.js"))
+    ?? await context.waitForEvent("serviceworker", { predicate: w => w.url().endsWith("/edge-background.js"), timeout: 18000 });
+  return new URL(worker.url()).origin === "null"
+    ? worker.url().replace(/\/edge-background\.js$/, "")
+    : new URL(worker.url()).origin;
+}
+const send = (page, message) => page.evaluate(m => chrome.runtime.sendMessage(m), message);
+const translate = (page, html) => send(page, { type: "translate-html", request: { html, sourceLanguage: "en", targetLanguage: "zh-Hans", engineId, bypassCache: true } });
+
+(async () => {
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const mgmt = await launch(false);
+  await install(mgmt);
+  const origin = await serviceWorkerOrigin();
+  const settings = await context.newPage();
+  await settings.goto(origin + "/settings.html");
+  assert.equal((await send(settings, {type:"ping-backend"}))?.ok, true, "production worker -> offscreen -> worker");
+  assert.equal((await send(settings, {type:"get-translation-engines"}))?.state?.activeEngineId, engineId);
+  const out = await translate(settings, "The library opens at nine in the morning.");
+  assert(out?.ok && /[\u3400-\u9fff]/.test(out.html), "First-run official model path: " + JSON.stringify(out));
+  report.firstRunOfficialModel = true;
+
+  const fixture = await context.newPage();
+  await fixture.goto(base + "/first");
+  await fixture.waitForLoadState("domcontentloaded");
+  const update = await settings.evaluate(async (url) => {
+    const tab = (await chrome.tabs.query({})).find(t => t.url === url);
+    return chrome.tabs.sendMessage(tab.id, {type:"translate-page", sourceLanguage:"en", targetLanguage:"zh-Hans"}, {frameId:0});
+  }, base + "/first");
+  assert(update?.ok !== false, JSON.stringify(update));
+  await fixture.waitForFunction(() => /[\u3400-\u9fff]/.test(document.querySelector("p").textContent), {timeout: 45000});
+  assert.equal(await fixture.locator("strong").count() > 0, true);
+  report.webpage = true;
+
+  const img = await settings.evaluate(url => chrome.runtime.sendMessage({type:"fetch-image-bytes",url}).then(r =>
+    ({ok:r?.ok,error:r?.error,binary:r?.bytes instanceof ArrayBuffer,signature:r?.bytes instanceof ArrayBuffer ? Array.from(new Uint8Array(r.bytes,0,4)) : []})), base + "/sample.svg");
+  assert.deepEqual(img, {ok:true,error:undefined,binary:true,signature:[137,80,78,71]});
+  const rasterOcr = await settings.evaluate(async (url) => {
+    const r = await chrome.runtime.sendMessage({type:"fetch-image-bytes",url});
+    const img = await createImageBitmap(new Blob([r.bytes], {type:r.contentType}));
+    const cvs = new OffscreenCanvas(img.width, img.height);
+    const ctx = cvs.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    return chrome.runtime.sendMessage({type:"recognize-image",width:img.width,height:img.height,pixels:ctx.getImageData(0,0,img.width,img.height).data.buffer});
+  }, base + "/sample.svg");
+  assert(rasterOcr?.ok && Array.isArray(rasterOcr.regions) && rasterOcr.regions.some(r => /hello/i.test(r.text)), "Real OCR: " + JSON.stringify(rasterOcr));
+  report.ocr = true;
+
+  const pdfInfo = await settings.evaluate(url => chrome.runtime.sendMessage({type:"fetch-document-bytes",url}).then(r =>
+    ({ok:r?.ok,binary:r?.bytes instanceof ArrayBuffer,header:r?.bytes instanceof ArrayBuffer ? new TextDecoder().decode(r.bytes.slice(0,5)) : ""})), base + "/example.pdf");
+  assert.deepEqual(pdfInfo, {ok:true,binary:true,header:"%PDF-"});
+  const reader = await context.newPage();
+  await reader.goto(origin + "/reader.html?url=" + encodeURIComponent(base + "/example.pdf"));
+  await reader.waitForFunction(() => [...document.querySelectorAll("canvas")].some(c => c.width > 300 && c.height > 300), {timeout:45000});
+  await reader.screenshot({ path: path.join(evidence,"edge-pdf.png") });
+  report.pdf = true;
+
+  const external = await send(settings, {type:"translate-html",request:{html:"Synthetic data",sourceLanguage:"en",targetLanguage:"zh-Hans",engineId:"builtin-google-free"}});
+  assert.equal(external?.ok, false);
+  report.externalConsentDefault = true;
+  await context.close(); context = undefined;
+
+  const start = await launch(true);
+  await assert.rejects(start.goto("https://firefox-settings-attachments.cdn.mozilla.net/", {timeout:8000}), /ERR_PROXY_CONNECTION_FAILED|ERR_CONNECTION_REFUSED/);
+  const restartedOrigin = await serviceWorkerOrigin();
+  assert.equal(restartedOrigin, origin);
+  await start.goto(origin + "/settings.html");
+  const cached = await translate(start, 'You can <a href="/help">read the instructions</a> before you start.');
+  assert(cached?.ok && /[\u3400-\u9fff]/.test(cached.html) && cached.html.includes('href="/help"'), "Offline cached model + link: " + JSON.stringify(cached));
+  report.offlineRestart = true;
+})().catch(async error => {
+  console.error(error);
+  if (context) {
+    await Promise.allSettled(context.pages().map((p,i) => p.screenshot({path:path.join(evidence,`failure-${i}.png`),timeout:3000})));
+  }
+  process.exitCode = 1;
+}).finally(async () => {
+  if (context) await context.close().catch(() => {});
+  server.close();
+  fs.writeFileSync(path.join(evidence,"report.json"), JSON.stringify(report,null,2)+"\n");
+  fs.rmSync(profile, {recursive:true,force:true});
+});

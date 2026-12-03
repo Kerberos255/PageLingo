@@ -1,3 +1,4 @@
+import { browserProduct } from "./shared/edition";
 import {
     createGlossaryId,
     glossaryEntriesToText,
@@ -664,7 +665,7 @@ function renderImageOcrStatus(current: ImageOcrStatus): void {
     const activeLabel = activeProfile?.label ?? "多语种通用（默认）";
     const layoutNote = current.docLayoutInstalled ? " · 含 PDF 版面识别" : "";
     imageStatus.textContent = !current.runtimeSupported
-        ? "当前 Firefox 环境不支持本地文字识别"
+        ? `当前 ${browserProduct} 环境不支持本地文字识别`
         : `${activeLabel} · ${current.installed ? "已下载" : "可下载"} ${formatBytes(current.totalBytes)}${layoutNote}`;
     imageOcrAction.textContent = current.installed ? "删除当前包" : "下载当前包";
     imageOcrAction.disabled = !current.installed && !current.runtimeSupported;

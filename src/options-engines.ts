@@ -1,5 +1,6 @@
+import { browserProduct, isEdgeEdition } from "./shared/edition";
 import { sendRuntimeMessage } from "./shared/runtime-message";
-import { requestExternalAuthenticationConsent, requestExternalTranslationConsent } from "./shared/data-consent";
+import { requestExternalAuthenticationConsent, requestExternalTranslationConsent, revokeEdgeExternalConsent } from "./shared/data-consent";
 import {
   BUILTIN_GOOGLE_ENGINE_ID,
   BUILTIN_MICROSOFT_ENGINE_ID,
@@ -215,7 +216,7 @@ function renderActiveSelect(): void {
   if (!activeSelect) return;
   activeSelect.replaceChildren();
   const builtins: Array<{ id: string; label: string }> = [
-    { id: LOCAL_TRANSLATION_ENGINE_ID, label: "Firefox 本地翻译" },
+    { id: LOCAL_TRANSLATION_ENGINE_ID, label: `${browserProduct} 本地翻译` },
     { id: BUILTIN_MICROSOFT_ENGINE_ID, label: "微软翻译" },
     { id: BUILTIN_GOOGLE_ENGINE_ID, label: "Google 翻译" },
   ];
@@ -324,7 +325,7 @@ async function setActive(id: string): Promise<void> {
     await requestState({ type: "set-active-translation-engine", id });
     notify(
       id === LOCAL_TRANSLATION_ENGINE_ID
-        ? "已切换到 Firefox 本地翻译"
+        ? `已切换到 ${browserProduct} 本地翻译`
         : id === BUILTIN_MICROSOFT_ENGINE_ID
           ? "已切换到微软翻译"
           : id === BUILTIN_GOOGLE_ENGINE_ID
@@ -510,6 +511,15 @@ async function refreshTranslationEngines(): Promise<void> {
 }
 
 export async function initializeTranslationEngines(): Promise<void> {
+  if (isEdgeEdition()) {
+    const revoke = document.querySelector<HTMLButtonElement>("#edge-revoke-consent");
+    if (revoke) {
+      revoke.hidden = false;
+      revoke.addEventListener("click", () => void revokeEdgeExternalConsent()
+        .then(() => setActive(LOCAL_TRANSLATION_ENGINE_ID))
+        .catch((error) => notify(String(error), 5000)));
+    }
+  }
   typeSelect?.addEventListener("change", applyPreset);
   getModelsButton?.addEventListener("click", openModelPicker);
   refreshModelPickerButton?.addEventListener("click", () => void loadModelPickerModels());
