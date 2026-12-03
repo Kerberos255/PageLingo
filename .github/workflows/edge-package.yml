@@ -27,6 +27,14 @@ jobs:
             cmp "$dir/vendor/onnxruntime/ort-wasm-simd-threaded.mjs" node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs
             cmp "$dir/vendor/onnxruntime/ort-wasm-simd-threaded.wasm" node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm
           done
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { readFileSync } from "node:fs";
+          const permissions = edition => JSON.parse(readFileSync(edition + "/manifest.json")).permissions;
+          const firefox = permissions("dist");
+          assert.ok(firefox.includes("alarms"), "Firefox must retain scheduled updates");
+          assert.deepEqual(permissions("dist-edge"), [...firefox.filter(p => p !== "alarms"), "offscreen"]);
+          JS
           mkdir -p artifacts/edge
           (cd dist-edge && zip -q -r ../artifacts/edge/pagelingo-edge-1.1.7.zip .)
           unzip -q artifacts/edge/pagelingo-edge-1.1.7.zip -d "$(pwd)/000-edge-package"
@@ -36,12 +44,20 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/browser-tools" --no-save --no-package-lock playwright@1.58.2
           "$RUNNER_TEMP/browser-tools/node_modules/.bin/playwright" install msedge
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb xdotool imagemagick openbox fonts-noto-cjk tesseract-ocr tesseract-ocr-chi-sim
+          sudo apt-get install -y -qq xvfb xdotool imagemagick openbox fonts-noto-cjk tesseract-ocr tesseract-ocr-chi-sim ffmpeg
       - name: Test the unpacked delivery ZIP in Microsoft Edge
         env:
           PLAYWRIGHT_PATH: ${{ runner.temp }}/browser-tools/node_modules/playwright
         run: |
           xvfb-run -a -s '-screen 0 1440x1000x24' sh -c 'openbox >/tmp/pagelingo-openbox.log 2>&1 & node tests/edge/run.cjs "$(pwd)/000-edge-package"'
+      - name: Regress webpage, HTML5 captions and PDF in the exact ZIP
+        env:
+          PLAYWRIGHT_PATH: ${{ runner.temp }}/browser-tools/node_modules/playwright
+        run: |
+          mkdir -p edge-qa-fixtures
+          ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=darkblue:s=640x360:d=11:r=12 -c:v libvpx-vp9 -deadline realtime -y edge-qa-fixtures/clip.webm
+          convert -size 960x240 xc:white -font DejaVu-Sans -fill black -pointsize 58 -gravity center -annotate +0+0 "The library opens at nine." -type TrueColor -colorspace sRGB -quality 96 edge-qa-fixtures/scanned.jpg
+          xvfb-run -a -s '-screen 0 1440x1000x24' sh -c 'openbox >/tmp/pagelingo-openbox.log 2>&1 & node tests/edge/full-regression.cjs "$(pwd)/000-edge-package"'
       - name: Compare packaged typography in Edge and Firefox
         env:
           PLAYWRIGHT_PATH: ${{ runner.temp }}/browser-tools/node_modules/playwright

@@ -99,7 +99,7 @@ if (edge) {
     '<!doctype html><meta charset="utf-8"><title>PageLingo local processing</title><script src="edge-offscreen.js"></script>\n');
   const manifest = JSON.parse(await readFile(filepath("manifest.json"), "utf8"));
   delete manifest.browser_specific_settings;
-  manifest.permissions.push("offscreen");
+  manifest.permissions = [...manifest.permissions.filter((permission) => permission !== "alarms"), "offscreen"];
   manifest.minimum_chrome_version = "148";
   manifest.message_serialization = "structured_clone";
   manifest.description = "Local-first, layout-preserving webpage translation for Microsoft Edge.";

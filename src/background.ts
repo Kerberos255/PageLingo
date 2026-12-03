@@ -560,7 +560,7 @@ async function runScheduledModelUpdate(): Promise<void> {
 
 async function syncModelUpdateAlarm(): Promise<void> {
   const settings = await loadSettings();
-  if (isEdgeEdition() || settings.modelUpdatePolicy === "manual") {
+  if (settings.modelUpdatePolicy === "manual") {
     await browser.alarms.clear(MODEL_UPDATE_ALARM);
     return;
   }
@@ -592,29 +592,32 @@ export async function handleBackendEvent(event: string, payload?: unknown): Prom
 }
 
 export function initializeBrowserControls(dispatch = handleBackendEvent): void {
+  const schedulesModelUpdates = !isEdgeEdition();
   browser.runtime.onInstalled.addListener((details) => {
-    void syncModelUpdateAlarm();
+    if (schedulesModelUpdates) void syncModelUpdateAlarm();
     if (details.reason === "install") {
       void browser.i18n.getAcceptLanguages().catch(() => []).then((accepted) =>
         dispatch("install", { locale: browser.i18n.getUILanguage(), accepted }));
     }
   });
-  browser.runtime.onStartup.addListener(() => {
-    void syncModelUpdateAlarm();
-    void dispatch("startup");
-  });
-  browser.alarms.onAlarm.addListener((alarm) => {
-    if (alarm.name === MODEL_UPDATE_ALARM) void dispatch("model-update");
-  });
+  if (schedulesModelUpdates) {
+    browser.runtime.onStartup.addListener(() => {
+      void syncModelUpdateAlarm();
+      void dispatch("startup");
+    });
+    browser.alarms.onAlarm.addListener((alarm) => {
+      if (alarm.name === MODEL_UPDATE_ALARM) void dispatch("model-update");
+    });
+  }
   browser.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "local") return;
-    if (changes.modelUpdatePolicy) {
+    if (schedulesModelUpdates && changes.modelUpdatePolicy) {
       void syncModelUpdateAlarm();
       if (changes.modelUpdatePolicy.newValue !== "manual") void dispatch("model-update");
     }
     if (changes.activeTranslationEngineId || changes.translationEngines) void dispatch("engine-settings");
   });
-  void syncModelUpdateAlarm();
+  if (schedulesModelUpdates) void syncModelUpdateAlarm();
   initializeImageTranslation();
 }
 
