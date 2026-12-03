@@ -53,7 +53,9 @@ async function downloadAndCacheAsset(
     if (!response.ok) throw new Error(`Model download failed (${asset.type}): HTTP ${response.status}`);
     const buffer = asset.compression === "gzip"
       ? await decodeGzip(response, asset.bytes)
-      : await decompressZstandard(response, asset.bytes);
+      : asset.compression === "zstd"
+        ? await decompressZstandard(response, asset.bytes)
+        : await response.arrayBuffer();
     await verify(buffer, asset);
     await cache.put(asset.url, new Response(buffer, {
       headers: {
