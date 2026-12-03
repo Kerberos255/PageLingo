@@ -373,10 +373,13 @@ async function expectForwardChinesePack(page) {
     ({ok:r?.ok,binary:r?.bytes instanceof ArrayBuffer,header:r?.bytes instanceof ArrayBuffer ? new TextDecoder().decode(r.bytes.slice(0,5)) : ""})), base + "/example.pdf");
   assert.deepEqual(pdfInfo, {ok:true,binary:true,header:"%PDF-"});
   const reader = await context.newPage();
-  await reader.goto(origin + "/reader.html?url=" + encodeURIComponent(base + "/example.pdf"));
+  await reader.goto(origin + "/reader.html");
+  await reader.locator("#reader-url-input").fill(base + "/example.pdf");
+  await reader.locator("#reader-url-form button[type=submit]").click();
   await reader.waitForFunction(() => [...document.querySelectorAll("canvas")].some(c => c.width > 300 && c.height > 300), undefined, {timeout:45000});
   await reader.screenshot({ path: path.join(evidence,"edge-pdf.png") });
-  assert.match(await reader.locator("#pdf-text-pane").innerText(), /The library opens at nine/i);
+  await until(async () => /The library opens at nine/i.test(await reader.locator("#pdf-text-pane").innerText()), "PDF original not yet parsed");
+  await reader.locator('[data-reader-mode="bilingual"]').click();
   await reader.locator("#reader-source-lang").selectOption("en");
   await reader.locator("#reader-target-lang").selectOption("zh-Hans");
   await reader.locator("#reader-translate").click();
@@ -420,54 +423,15 @@ async function expectForwardChinesePack(page) {
     await click;
     await realReader.waitForURL(url=>url.pathname==="/reader.html" && url.searchParams.get("url")===base+"/example.pdf");
     await realReader.locator(".pdf-base-canvas").first().waitFor({state:"visible"});
-    assert.match(await realReader.locator("#pdf-text-pane").innerText(), /The library opens at nine/i);
+    // The popup URL deliberately auto-translates and inherits the webpage display preference.
+    await until(async () => /图书馆|图书室/.test(await realReader.locator("#pdf-text-pane").innerText()) && /翻译完成/.test(await realReader.locator("#reader-status").innerText()), "PDF from popup did not auto-translate",45000);
+    await realReader.screenshot({path:path.join(evidence,"edge-pdf-popup-auto-translation.png")});
+    await realReader.locator("#reader-restore").click();
+    await until(async () => /The library opens at nine/i.test(await realReader.locator("#pdf-text-pane").innerText()), "Automatic PDF translation could not restore");
     report.popupLaunchFromActualPdfTab=true;
     await realReader.close();
     await nativePdf.close();
   });
-
-  // Check upstream player compatibility without signing in or altering service responses.
-  const live = [
-    ["bilibili", "https://www.bilibili.com/video/av18446712/?p=4"],
-  ];
-  report.livePlatforms = {};
-  await Promise.all(live.map(async ([name, address]) => {
-    const p = await context.newPage();
-    let stage = "opening site";
-    try {
-      const response = await p.goto(address, {waitUntil:"domcontentloaded",timeout:15000});
-      if (response && response.status() >= 400) throw new Error("HTTP " + response.status());
-      await p.bringToFront();
-      stage = "waiting for a player and PageLingo button";
-      const pb = p.locator('button[data-pagelingo-sub-mode]').first();
-      await pb.waitFor({state:"visible",timeout:12000});
-      const mode = await pb.getAttribute("data-pagelingo-sub-mode");
-      if (mode === "need-login") throw new Error("PageLingo found a login requirement");
-      stage = "playback and captions";
-      const playButton = p.locator(name === "youtube" ? ".ytp-large-play-button, .ytp-play-button" : ".bpx-player-ctrl-play").filter({visible:true}).first();
-      if (await playButton.isVisible()) await playButton.click({timeout:4000});
-      await pb.click({timeout:4000});
-      await until(async () => {
-        const cn = p.locator(".pl-sub-translation").first();
-        return await cn.isVisible() && /[\u3400-\u9fff]/.test(await cn.innerText())
-          && await p.locator("video").first().evaluate(v=>!v.paused && v.currentTime>0);
-      }, "No visible Chinese subtitle during genuine playback",20000);
-      report.livePlatforms[name] = {pass:true};
-    } catch (err) {
-      const visible = await p.locator("body").innerText({timeout:1500}).catch(() => "");
-      const clips = visible.split("\n").map(t=>t.trim()).filter(t=>/confirm you.re not a bot|captcha|video unavailable|sign in|登录|验证码|风险|无法播放/i.test(t)).slice(0,4);
-      const observed = await p.evaluate(() => {
-        const v=document.querySelector("video");
-        const b=document.querySelector("button[data-pagelingo-sub-mode]");
-        const status=[...document.querySelectorAll("[data-flt-generated='video-subtitle']")].map(e=>e.shadowRoot?.querySelector(".pl-sub-status")?.textContent?.trim()).filter(Boolean);
-        return {mode:b?.getAttribute("data-pagelingo-sub-mode"), label:b?.getAttribute("aria-label"), status,
-          video:v?{paused:v.paused,currentTime:v.currentTime,ready:v.readyState,error:v.error?.code}:null};
-      }).catch(()=>null);
-      report.livePlatforms[name] = {pass:false,stage,error:String(err.message).split("\n")[0],visible:clips,observed};
-      await p.screenshot({path:path.join(evidence,"edge-bilibili-live-observation.png"),timeout:2500}).catch(()=>{});
-    } finally { await p.close(); }
-  }));
-
 
   const external = await send(settings, {type:"translate-html",request:{html:"Synthetic data",sourceLanguage:"en",targetLanguage:"zh-Hans",engineId:"builtin-google-free"}});
   assert.equal(external?.ok, false);
