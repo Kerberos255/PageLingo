@@ -62,7 +62,7 @@ async function launch(offline) {
   const args = ["--no-first-run", "--no-default-browser-check", "--window-size=1280,900"];
   if (offline) args.push("--proxy-server=http://127.0.0.1:9876");
   context = await chromium.launchPersistentContext(profile, {
-    channel: "msedge", headless: false, args,
+    channel: "msedge", headless: false, args, viewport: {width:1280,height:720},
     ignoreDefaultArgs: ["--disable-extensions"],
   });
   const page = context.pages()[0] ?? await context.newPage();
@@ -80,15 +80,17 @@ async function install(page) {
   fs.writeFileSync(path.join(evidence, "edge-management-before.txt"), await snapshot());
   const load = page.locator("#loadUnpacked").or(page.getByText(/^Load unpacked(?: extension)?$/i)).first();
   if (!(await load.isVisible())) {
-    const dev = page.locator("#devMode").or(page.getByRole("switch", {name: /Developer mode/i})).first();
-    if (await dev.count()) {
-      await dev.click({timeout: 12000});
-    } else {
-      await page.getByText("Developer mode", {exact:true}).first().click({timeout: 12000});
-    }
+    // Edge 158 renders the toggle separately from its "Developer mode" label.
+    // The label (even its native text click) does not change the switch.
+    const label = await page.getByText("Developer mode", {exact:true}).boundingBox();
+    assert(label && label.x < 100 && label.y > 580, "Unexpected Edge management layout");
+    const switchControl = page.getByRole("switch", {name:/Developer mode/i});
+    if (await switchControl.count() && await switchControl.isVisible()) await switchControl.click();
+    else await page.mouse.click(269, label.y + label.height / 2);
   }
   fs.writeFileSync(path.join(evidence, "edge-management-after.txt"), await snapshot());
   await load.waitFor({state:"visible",timeout:12000});
+  await page.screenshot({path:path.join(evidence,"edge-developer-mode.png")});
   // Register rejection immediately while the browser presents the native chooser.
   const open = load.click({ timeout: 12000 }).then(() => null, (error) => error);
   const dialog = await until(() => {
@@ -96,12 +98,13 @@ async function install(page) {
       return execFileSync("xdotool", ["search", "--onlyvisible", "--name", "Select.*(folder|extension|directory)|Load unpacked"], { encoding: "utf8" }).trim().split("\n").at(-1);
     } catch { return false; }
   }, "Edge directory picker did not open");
-  execFileSync("xdotool", ["key", "--window", dialog, "ctrl+l"]);
-  execFileSync("xdotool", ["type", "--window", dialog, "--", ext]);
-  execFileSync("xdotool", ["key", "--window", dialog, "Return"]);
+  execFileSync("xdotool", ["windowfocus", "--sync", dialog]);
+  execFileSync("xdotool", ["key", "ctrl+l"]);
+  execFileSync("xdotool", ["type", "--", ext]);
+  execFileSync("xdotool", ["key", "Return"]);
   await pause(750);
-  const active = execFileSync("xdotool", ["getactivewindow"], { encoding: "utf8" }).trim();
-  if (active === dialog) execFileSync("xdotool", ["key", "--window", dialog, "Return"]);
+  const active = execFileSync("xdotool", ["getwindowfocus"], { encoding: "utf8" }).trim();
+  if (active === dialog) execFileSync("xdotool", ["key", "Return"]);
   const openError = await open;
   if (openError) throw openError;
   await page.getByText("PageLingo", {exact: true}).first().waitFor({timeout: 20000});
