@@ -805,7 +805,7 @@ body.edge-settings { font-size: 14px; }
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, min(43%, 300px));
 }
-.edge-settings .active-engine-row > label { min-width: 0; }
+.edge-settings .active-engine-copy { min-width: 0; }
 .edge-settings .active-engine-controls {
   min-width: 0;
   justify-content: flex-end;

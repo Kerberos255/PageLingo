@@ -112,7 +112,10 @@ if (edge) {
       .replaceAll("Firefox 翻译语言包", "下载语言包")
       .replaceAll("选择需要的语言，下载后会出现在“已下载语言包”中。", "选择语言并下载后，PageLingo 可在本机离线翻译。")
       .replaceAll('<body>', file === "settings.html" ? '<body class="edge-settings">' : '<body>')
-      .replaceAll('class="setting-row"><label for="active-engine-select"', 'class="setting-row active-engine-row"><label for="active-engine-select"')
+      .replaceAll('<div class="setting-row"><label for="active-engine-select"><strong>当前引擎</strong><small>',
+        '<div class="setting-row active-engine-row"><div class="active-engine-copy"><strong id="active-engine-title">当前引擎</strong><small id="active-engine-info">')
+      .replaceAll('</small></label><div class="active-engine-controls"><select id="active-engine-select"',
+        '</small></div><div class="active-engine-controls"><select id="active-engine-select" aria-labelledby="active-engine-title" aria-describedby="active-engine-info"')
       .replaceAll("本地引擎在 Firefox 内翻译。选择微软 / Google 翻译或外部 API 引擎时，待译文字会发送给对应服务。",
         "PageLingo 在本机离线翻译，不发送待译文字。<br>使用微软、Google 或外部 API 时，文字会发给对应服务。")
       .replaceAll("Firefox", "Edge");

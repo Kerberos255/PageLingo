@@ -68,7 +68,7 @@ async function capture(kind, browser) {
           document.querySelectorAll(".settings-page").forEach(el => el.classList.toggle("active", el.id === "engine"));
           document.querySelectorAll(".nav-item").forEach(el => el.classList.toggle("active", el.dataset.settingsPage === "engine"));
           const row = document.querySelector(".active-engine-row");
-          const label = row.querySelector("label");
+          const label = row.querySelector(".active-engine-copy");
           const description = label.querySelector("small");
           const control = row.querySelector("select");
           const option = document.createElement("option");
