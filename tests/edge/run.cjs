@@ -99,13 +99,26 @@ async function install(page) {
       return execFileSync("xdotool", ["search", "--onlyvisible", "--name", "Select.*(folder|extension|directory)|Load unpacked"], { encoding: "utf8" }).trim().split("\n").at(-1);
     } catch { return false; }
   }, "Edge directory picker did not open");
-  execFileSync("xdotool", ["windowfocus", "--sync", dialog]);
-  execFileSync("xdotool", ["key", "ctrl+l"]);
-  execFileSync("xdotool", ["type", "--", ext]);
-  execFileSync("xdotool", ["key", "Return"]);
+  const xdo = (...args) => execFileSync("xdotool", args, {encoding:"utf8"}).trim();
+  const saveDesktop = (tag) => {
+    try { execFileSync("import", ["-window","root",path.join(evidence, tag + ".png")]); } catch {}
+  };
+  const isOpen = () => { try { return !!xdo("getwindowname",dialog); } catch { return false; } };
+  console.log("Edge folder chooser:", xdo("getwindowname",dialog), xdo("getwindowgeometry","--shell",dialog));
+  saveDesktop("chooser-before");
+  xdo("windowfocus","--sync",dialog);
+  xdo("key","ctrl+l");
+  await pause(500);
+  xdo("type","--clearmodifiers","--delay","20","--",ext);
+  saveDesktop("chooser-path");
+  xdo("key","Return");
   await pause(750);
-  const active = execFileSync("xdotool", ["getwindowfocus"], { encoding: "utf8" }).trim();
-  if (active === dialog) execFileSync("xdotool", ["key", "Return"]);
+  if (isOpen()) {
+    xdo("windowfocus","--sync",dialog);
+    xdo("key","Return");
+  }
+  await pause(750);
+  saveDesktop("chooser-after");
   const openError = await open;
   if (openError) throw openError;
   await page.getByText("PageLingo", {exact: true}).first().waitFor({timeout: 20000});
