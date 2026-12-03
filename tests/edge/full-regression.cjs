@@ -46,7 +46,14 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="en"><title>PageLingo Edge test</title><body>${pages[req.url]}</body></html>`);
   } else if (req.url === "/clip.webm") {
     const clip = fs.readFileSync("edge-qa-fixtures/clip.webm");
-    res.writeHead(200, {"content-type":"video/webm","content-length":clip.length}).end(clip);
+    const headers = {"content-type":"video/webm","accept-ranges":"bytes"};
+    const match = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "");
+    if (match) {
+      const from = Number(match[1]);
+      const to = Math.min(match[2] ? Number(match[2]) : clip.length - 1, clip.length - 1);
+      if (from > to) return res.writeHead(416, {...headers,"content-range":"bytes */"+clip.length}).end();
+      res.writeHead(206, {...headers,"content-range":`bytes ${from}-${to}/${clip.length}`,"content-length":to-from+1}).end(clip.subarray(from,to+1));
+    } else res.writeHead(200, {...headers,"content-length":clip.length}).end(clip);
   } else if (req.url === "/captions.vtt") {
     res.writeHead(200, {"content-type":"text/vtt"}).end("WEBVTT\n\n00:00:00.100 --> 00:00:04.500\nThe library opens at nine.\n\n00:00:05.000 --> 00:00:09.500\nThe train leaves at six.\n");
   } else if (req.url === "/example.pdf") {
@@ -296,9 +303,17 @@ async function expectForwardChinesePack(page) {
   assert(rasterOcr?.ok && Array.isArray(rasterOcr.regions) && rasterOcr.regions.some(r => /hello/i.test(r.text)), "Real OCR: " + JSON.stringify(rasterOcr));
   report.ocr = true;
 
+  const functionalFailures = [];
+  const runCase = async (name, fn) => {
+    try { await fn(); } catch (error) {
+      console.error(name, error); functionalFailures.push(name); report[name + "Error"] = error.message;
+      await Promise.allSettled(context.pages().map((p,i) => p.screenshot({path:path.join(evidence,`${name}-failure-${i}.png`),timeout:2500})));
+    }
+  };
   const videoSettings = await context.newPage();
   await videoSettings.goto(origin + "/settings.html#video-translation");
   await videoSettings.locator("#video-subtitle-enabled").check();
+  await runCase("html5Video", async () => {
   const vp = await context.newPage();
   await vp.goto(base + "/video");
   await vp.bringToFront();
@@ -310,9 +325,13 @@ async function expectForwardChinesePack(page) {
   const vb = vp.locator("button[data-pagelingo-sub-mode]").first();
   const vs = vp.locator(".pl-sub-source");
   const vt = vp.locator(".pl-sub-translation");
-  const seek = async n => player.evaluate((v,t) => new Promise(resolve => {
-    v.pause(); v.addEventListener("seeked", resolve, {once:true}); v.currentTime=t;
-  }), n);
+  const seek = async n => {
+    await player.evaluate((v,t) => { v.pause(); v.currentTime=t; }, n);
+    await vp.waitForFunction(t => {
+      const v=document.querySelector("video"); return !v.seeking && Math.abs(v.currentTime-t)<0.2;
+    }, n, {timeout:8000});
+  };
+  vp.on("pageerror", err => console.log("Video page error:",err.message));
   await vb.waitFor({timeout:20000});
   await seek(1);
   await vb.click();
@@ -328,9 +347,12 @@ async function expectForwardChinesePack(page) {
   await vb.click();
   await vt.waitFor({state:"hidden"});
   report.html5RealVideoSubtitleModesAndSeek = true;
+  assert.equal(await player.evaluate(v => v.textTracks[0].mode), "showing", "Turning off restores the native caption track");
   await vp.close();
+  });
   await videoSettings.close();
 
+  await runCase("pdfUserFlow", async () => {
   const pdfInfo = await settings.evaluate(url => chrome.runtime.sendMessage({type:"fetch-document-bytes",url}).then(r =>
     ({ok:r?.ok,binary:r?.bytes instanceof ArrayBuffer,header:r?.bytes instanceof ArrayBuffer ? new TextDecoder().decode(r.bytes.slice(0,5)) : ""})), base + "/example.pdf");
   assert.deepEqual(pdfInfo, {ok:true,binary:true,header:"%PDF-"});
@@ -367,6 +389,43 @@ async function expectForwardChinesePack(page) {
   await expectPdfChinese();
   await reader.screenshot({path:path.join(evidence,"edge-pdf-scanned-ocr-translation.png")});
   report.pdfScannedRealOcrAndTranslation = true;
+  await reader.close();
+  });
+
+  // Check upstream player compatibility without signing in or altering service responses.
+  const live = [
+    ["youtube", "https://www.youtube.com/watch?v=iG9CE55wbtY"],
+    ["bilibili", "https://www.bilibili.com/video/av18446712/?p=4"],
+  ];
+  report.livePlatforms = {};
+  await Promise.all(live.map(async ([name, address]) => {
+    const p = await context.newPage();
+    let stage = "opening site";
+    try {
+      const response = await p.goto(address, {waitUntil:"domcontentloaded",timeout:15000});
+      if (response && response.status() >= 400) throw new Error("HTTP " + response.status());
+      stage = "waiting for a player and PageLingo button";
+      const pb = p.locator('button[data-pagelingo-sub-mode]').first();
+      await pb.waitFor({state:"visible",timeout:12000});
+      const mode = await pb.getAttribute("data-pagelingo-sub-mode");
+      if (mode === "need-login") throw new Error("PageLingo found a login requirement");
+      stage = "playback and captions";
+      const playButton = p.locator(name === "youtube" ? ".ytp-large-play-button, .ytp-play-button" : ".bpx-player-ctrl-play").filter({visible:true}).first();
+      if (await playButton.isVisible()) await playButton.click({timeout:3000});
+      await pb.click({timeout:4000});
+      await until(async () => {
+        const cn = p.locator(".pl-sub-translation").first();
+        return await cn.isVisible() && /[\u3400-\u9fff]/.test(await cn.innerText())
+          && await p.locator("video").first().evaluate(v=>!v.paused && v.currentTime>0);
+      }, "No visible Chinese subtitle during genuine playback",20000);
+      report.livePlatforms[name] = {pass:true};
+    } catch (err) {
+      const visible = await p.locator("body").innerText({timeout:1500}).catch(() => "");
+      const clips = visible.split("\n").map(t=>t.trim()).filter(t=>/confirm you.re not a bot|captcha|video unavailable|sign in|登录|验证码|风险|无法播放/i.test(t)).slice(0,4);
+      report.livePlatforms[name] = {pass:false,stage,error:String(err.message).split("\n")[0],visible:clips};
+    } finally { await p.close(); }
+  }));
+
 
   const external = await send(settings, {type:"translate-html",request:{html:"Synthetic data",sourceLanguage:"en",targetLanguage:"zh-Hans",engineId:"builtin-google-free"}});
   assert.equal(external?.ok, false);
@@ -385,6 +444,7 @@ async function expectForwardChinesePack(page) {
   const cached = await translate(start, 'You can <a href="/help">read the instructions</a> before you start.');
   assert(cached?.ok && /[\u3400-\u9fff]/.test(cached.html) && cached.html.includes('href="/help"'), "Offline cached model + link: " + JSON.stringify(cached));
   report.offlineRestart = true;
+  assert.deepEqual(functionalFailures, [], "One or more independent feature checks failed");
 })().catch(async error => {
   console.error(error);
   if (context) console.error(await context.pages()[0]?.locator("body").ariaSnapshot({timeout:4000}).catch(() => ""));
