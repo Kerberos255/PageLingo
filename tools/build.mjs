@@ -102,10 +102,14 @@ if (edge) {
   manifest.permissions = [...manifest.permissions.filter((permission) => permission !== "alarms"), "offscreen"];
   manifest.minimum_chrome_version = "148";
   manifest.message_serialization = "structured_clone";
-  manifest.description = "Local-first, layout-preserving webpage translation for Microsoft Edge.";
+  manifest.default_locale = "en";
+  manifest.name = "__MSG_extensionName__";
+  manifest.description = "__MSG_extensionDescription__";
+  manifest.action = { ...manifest.action, default_title: "__MSG_extensionName__" };
   manifest.icons = { ...manifest.icons, "128": "icons/pagelingo-128.png" };
   manifest.background = { service_worker: "edge-background.js" };
   await writeFile(filepath("manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  await cp("src/edge/locales", filepath("_locales"), { recursive: true });
   for (const file of ["settings.html", "popup.html"]) {
     const html = await readFile(filepath(file), "utf8");
     const editionHtml = html
