@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.8 — 2026-12-04
+
+### Fixed
+
+- **Embedded Chinese preservation in local Bergamot translation (`src/providers/bergamot/term-guard.ts`, `src/providers/bergamot/bergamot-client.ts`)**:
+  - Preserved existing Han fragments (such as Chinese names, labels, and parenthetical notes) inside non-CJK → Simplified/Traditional Chinese translations using collision-free placeholder masking with strict verification, template cache reuse, and deterministic opaque `<code>` fallback, while leaving Japanese/Korean/Chinese source languages untouched.
+  - Short-circuited Han-only segments in non-CJK → Chinese routes so standalone Chinese names or dates return verbatim without neural corruption.
+- **Consistent extension typography across Chromium/Edge and Firefox (`public/preferences-theme.css`)**:
+  - Declared explicit `font-family: inherit`, `font-size: 14px`, and `line-height: 1.5` on `body` so Chromium/Edge's default `chrome-extension://` stylesheet (`body { font-size: 75% }`) cannot shrink popup buttons, language selects, or reader typography relative to Firefox.
+- **Background action badge guard (`src/background.ts`)**:
+  - Guarded `browser.action?.setBadgeText` in `setUpdateState()` for runtime contexts without `browser.action`, and used edition-neutral wording when no local model pack is available.
+
 ## 1.1.7 — 2026-11-28
 
 ### Performance & Memory
