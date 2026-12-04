@@ -1,0 +1,38 @@
+name: Edge Translator API Probe
+on:
+  push:
+    branches: [exp/edge-translator-probe]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-edge-translator:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build:edge
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run Windows Microsoft Edge Translator API vs Bergamot benchmark
+        run: |
+          $browserTools = Join-Path $env:RUNNER_TEMP "browser-tools"
+          npm install --prefix $browserTools --no-save --no-package-lock playwright@1.58.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PLAYWRIGHT_PATH = Join-Path $browserTools "node_modules/playwright"
+          node tests/edge/translator-api-probe.cjs dist-edge artifacts/translator-probe/windows-edge-report.json
+      - name: Upload probe report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-edge-translator-probe
+          path: artifacts/translator-probe/
+          if-no-files-found: ignore
