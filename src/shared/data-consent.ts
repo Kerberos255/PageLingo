@@ -53,6 +53,12 @@ export async function requestExternalAuthenticationConsent(): Promise<boolean> {
   return browser.permissions.request(authenticationPermissionSpec());
 }
 
+export async function hasAnyEdgeExternalConsent(): Promise<boolean> {
+  if (!isEdgeEdition()) return false;
+  const data = await browser.storage.local.get([EDGE_WEBSITE, EDGE_AUTH]);
+  return data[EDGE_WEBSITE] === true || data[EDGE_AUTH] === true;
+}
+
 export async function revokeEdgeExternalConsent(): Promise<void> {
   if (isEdgeEdition()) await browser.storage.local.remove([EDGE_WEBSITE, EDGE_AUTH]);
 }

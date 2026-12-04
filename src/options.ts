@@ -1017,7 +1017,7 @@ if (checkUpdates) {
         void (async () => {
             checkUpdates.disabled = true;
             checkUpdates.textContent = "检查中…";
-            showSaved("正在检查 Firefox 模型更新…", 60_000);
+            showSaved("正在检查模型更新…", 60_000);
             try {
                 const response = await sendRuntimeMessage<OptionsRuntimeResponse>({ type: "check-model-updates" });
                 if (!response?.ok || !response.catalog)

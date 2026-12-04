@@ -103,6 +103,7 @@ if (edge) {
   manifest.minimum_chrome_version = "148";
   manifest.message_serialization = "structured_clone";
   manifest.description = "Local-first, layout-preserving webpage translation for Microsoft Edge.";
+  manifest.icons = { ...manifest.icons, "128": "icons/pagelingo-128.png" };
   manifest.background = { service_worker: "edge-background.js" };
   await writeFile(filepath("manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   for (const file of ["settings.html", "popup.html"]) {

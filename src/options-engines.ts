@@ -1,6 +1,11 @@
 import { localTranslationEngineLabel, isEdgeEdition } from "./shared/edition";
 import { sendRuntimeMessage } from "./shared/runtime-message";
-import { requestExternalAuthenticationConsent, requestExternalTranslationConsent, revokeEdgeExternalConsent } from "./shared/data-consent";
+import {
+  hasAnyEdgeExternalConsent,
+  requestExternalAuthenticationConsent,
+  requestExternalTranslationConsent,
+  revokeEdgeExternalConsent,
+} from "./shared/data-consent";
 import {
   BUILTIN_GOOGLE_ENGINE_ID,
   BUILTIN_MICROSOFT_ENGINE_ID,
@@ -514,10 +519,20 @@ export async function initializeTranslationEngines(): Promise<void> {
   if (isEdgeEdition()) {
     const revoke = document.querySelector<HTMLButtonElement>("#edge-revoke-consent");
     if (revoke) {
-      revoke.hidden = false;
+      const syncRevokeVisibility = async () => {
+        revoke.hidden = !(await hasAnyEdgeExternalConsent());
+      };
+      await syncRevokeVisibility();
       revoke.addEventListener("click", () => void revokeEdgeExternalConsent()
+        .then(() => syncRevokeVisibility())
         .then(() => setActive(LOCAL_TRANSLATION_ENGINE_ID))
         .catch((error) => notify(String(error), 5000)));
+      browser.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName !== "local") return;
+        if (changes.edgeConsentWebsiteContent || changes.edgeConsentAuthenticationInfo) {
+          void syncRevokeVisibility().catch(() => {});
+        }
+      });
     }
   }
   typeSelect?.addEventListener("change", applyPreset);

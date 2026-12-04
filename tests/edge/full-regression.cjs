@@ -436,6 +436,28 @@ async function expectForwardChinesePack(page) {
   const external = await send(settings, {type:"translate-html",request:{html:"Synthetic data",sourceLanguage:"en",targetLanguage:"zh-Hans",engineId:"builtin-google-free"}});
   assert.equal(external?.ok, false);
   report.externalConsentDefault = true;
+
+  await runCase("embeddedHanAndEdgePolish", async () => {
+    const hanChecks = [
+      ["Hey 林思远, what should we build today?", "林思远"],
+      ["Welcome back, 张伟! Let's review the pull request.", "张伟"],
+      ['<span data-flt-text-id="0">Hey </span><strong><span data-flt-text-id="1">陈语晨</span></strong><span data-flt-text-id="2">, what should we build today?</span>', "陈语晨"],
+    ];
+    for (const [sample, expectedHan] of hanChecks) {
+      const res = await translate(settings, sample);
+      assert(res?.ok && res.html.includes(expectedHan) && !res.html.includes("QxHan"), `Embedded Han lost: ${JSON.stringify(res)}`);
+    }
+    const updateCheck = await send(settings, { type: "check-model-updates" });
+    assert.equal(updateCheck?.error?.includes("setBadgeText") ?? false, false, "Offscreen check-model-updates must not crash on setBadgeText");
+    await settings.goto(origin + "/settings.html#engine");
+    await settings.locator("#active-engine-select").waitFor();
+    assert.equal(await settings.locator("#edge-revoke-consent").isVisible(), false, "Revoke button must stay hidden before consent");
+    await settings.evaluate(() => chrome.storage.local.set({ edgeConsentWebsiteContent: true }));
+    await settings.locator("#edge-revoke-consent").waitFor({ state: "visible", timeout: 10000 });
+    await settings.locator("#edge-revoke-consent").click();
+    await settings.locator("#edge-revoke-consent").waitFor({ state: "hidden", timeout: 10000 });
+    report.embeddedHanAndEdgePolish = true;
+  });
   await context.close(); context = undefined;
 
   await launch(true);
