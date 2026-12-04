@@ -377,7 +377,9 @@ async function setUpdateState(state: ModelUpdateState): Promise<void> {
   await saveModelUpdateState(state);
   updateStatePromise = Promise.resolve(state);
   const count = Object.keys(state.available).length;
-  await browser.action.setBadgeText({ text: count > 0 ? String(count) : "" });
+  if (typeof browser.action?.setBadgeText === "function") {
+    await browser.action.setBadgeText({ text: count > 0 ? String(count) : "" });
+  }
 }
 
 async function packInfo(language: string) {
@@ -837,7 +839,7 @@ export async function handleBackendMessage(message: RuntimeMessage, sender: brow
       if (!language || language === "en") throw new Error("Invalid language pack");
       const overrides = await currentOverrides();
       const pairs = modelPairsForLanguage(language, overrides);
-      if (pairs.length === 0) throw new Error("No stable Firefox model is available for this language");
+      if (pairs.length === 0) throw new Error("No stable local model is available for this language");
       await keepEventPageAlive((async () => {
         for (const pair of pairs) if (!await isModelPairCached(pair)) await installLatestPair(pair);
       })(), "download-language-pack");

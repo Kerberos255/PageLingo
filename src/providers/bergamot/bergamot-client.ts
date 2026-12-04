@@ -2,7 +2,19 @@ import { loadModelPair } from "./model-cache";
 import { ShortTranslationCache } from "./translation-cache";
 import { prepareBergamotFixedHtml, repairBergamotFixedHtml } from "./fixed-html";
 import { prepareBergamotFixedRetry, prepareBergamotSlotFallback, restoreBergamotSentenceLines } from "./fixed-retry";
-import { damagedTerms, directBergamotResult, planTermGuard, protectOnly, type TermGuardPlan } from "./term-guard";
+import {
+  damagedTerms,
+  directBergamotResult,
+  planHanGuard,
+  planTermGuard,
+  protectOnly,
+  restoreHanGuard,
+  shouldGuardEmbeddedHan,
+  unwrapSyntheticTermSpans,
+  wrapHanAsOpaqueTerms,
+  type HanGuardPlan,
+  type TermGuardPlan,
+} from "./term-guard";
 import type { TranslationRoute } from "./model-manifest";
 import type { BergamotWorkerRequest, BergamotWorkerResponse, WorkerModelBundle } from "./protocol";
 
@@ -414,7 +426,13 @@ export class BergamotClient {
     noCache = false,
   ): Promise<string[]> {
     const results = [...htmls];
-    const missing = new Map<string, { html: string; indexes: number[] }>();
+    const guardHan = shouldGuardEmbeddedHan(route.sourceLanguage, route.targetLanguage);
+    interface PendingTarget {
+      outputIndex: number;
+      originalHtml: string;
+      hanPlan: HanGuardPlan | null;
+    }
+    const missing = new Map<string, { html: string; targets: PendingTarget[] }>();
     for (let index = 0; index < htmls.length; index += 1) {
       const html = htmls[index] ?? "";
       if (!html.trim()) continue;
@@ -427,9 +445,23 @@ export class BergamotClient {
         }
       }
 
-      const existing = missing.get(html);
-      if (existing) existing.indexes.push(index);
-      else missing.set(html, { html, indexes: [index] });
+      const hanPlan = guardHan ? planHanGuard(html, route.sourceLanguage, route.targetLanguage) : null;
+      const requestHtml = hanPlan ? hanPlan.maskedHtml : html;
+      if (hanPlan && !bypassCache && !noCache) {
+        const cachedMasked = this.#cache.get(route.key, requestHtml);
+        if (cachedMasked !== undefined) {
+          const restored = restoreHanGuard(hanPlan, cachedMasked);
+          if (restored !== null) {
+            results[index] = restored;
+            continue;
+          }
+        }
+      }
+
+      const target: PendingTarget = { outputIndex: index, originalHtml: html, hanPlan };
+      const existing = missing.get(requestHtml);
+      if (existing) existing.targets.push(target);
+      else missing.set(requestHtml, { html: requestHtml, targets: [target] });
     }
     if (missing.size === 0) return results;
 
@@ -461,14 +493,56 @@ export class BergamotClient {
       for (const idx of right.failedIndexes) failedIndexes.add(split + idx);
     }
 
+    const hanFallbacks = new Map<string, { originalHtml: string; outputIndexes: number[] }>();
     for (let index = 0; index < unique.length; index += 1) {
       const item = unique[index]!;
       const output = outputs[index]!;
-      if (!noCache && !failedIndexes.has(index)) {
+      const failed = failedIndexes.has(index);
+      let cacheable = !noCache && !failed;
+      for (const target of item.targets) {
+        if (!target.hanPlan) {
+          results[target.outputIndex] = output;
+          continue;
+        }
+        const restored = failed ? null : restoreHanGuard(target.hanPlan, output);
+        if (restored !== null) {
+          results[target.outputIndex] = restored;
+          continue;
+        }
+        cacheable = false;
+        const entry = hanFallbacks.get(target.originalHtml);
+        if (entry) entry.outputIndexes.push(target.outputIndex);
+        else hanFallbacks.set(target.originalHtml, { originalHtml: target.originalHtml, outputIndexes: [target.outputIndex] });
+      }
+      if (cacheable) {
         this.#cache.set(route.key, item.html, output);
       }
-      for (const outputIndex of item.indexes) results[outputIndex] = output;
     }
+
+    if (hanFallbacks.size > 0) {
+      const fallbackItems = Array.from(hanFallbacks.values()).map((item) => ({
+        ...item,
+        wrapped: wrapHanAsOpaqueTerms(item.originalHtml),
+      }));
+      const fallbackGroup = await this.#translateGroup(
+        fallbackItems.map((item) => item.wrapped?.html ?? item.originalHtml),
+        route,
+      );
+      for (let i = 0; i < fallbackItems.length; i += 1) {
+        const item = fallbackItems[i]!;
+        if (fallbackGroup.failedIndexes.has(i)) {
+          for (const outputIndex of item.outputIndexes) results[outputIndex] = item.originalHtml;
+          continue;
+        }
+        const rawFallback = fallbackGroup.outputs[i] ?? item.originalHtml;
+        const finalHtml = item.wrapped
+          ? unwrapSyntheticTermSpans(rawFallback, item.wrapped.syntheticIds)
+          : rawFallback;
+        if (!noCache) this.#cache.set(route.key, item.originalHtml, finalHtml);
+        for (const outputIndex of item.outputIndexes) results[outputIndex] = finalHtml;
+      }
+    }
+
     return results;
   }
 
