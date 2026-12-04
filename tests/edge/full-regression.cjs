@@ -456,6 +456,29 @@ async function expectForwardChinesePack(page) {
     await settings.locator("#edge-revoke-consent").waitFor({ state: "visible", timeout: 10000 });
     await settings.locator("#edge-revoke-consent").click();
     await settings.locator("#edge-revoke-consent").waitFor({ state: "hidden", timeout: 10000 });
+    const settingsFont = await settings.evaluate(() => ({
+      htmlFamily: getComputedStyle(document.documentElement).fontFamily,
+      bodyFamily: getComputedStyle(document.body).fontFamily,
+      bodySize: getComputedStyle(document.body).fontSize,
+    }));
+    assert.equal(settingsFont.bodySize, "14px", "Edge settings body must stay 14px");
+    assert.equal(settingsFont.bodyFamily, settingsFont.htmlFamily, "Edge settings body must inherit root font-family");
+    const extPopup = await openPopupFixture();
+    await extPopup.locator("#translate").waitFor({ state: "visible", timeout: 15000 });
+    const popupFont = await extPopup.evaluate(() => ({
+      htmlFamily: getComputedStyle(document.documentElement).fontFamily,
+      bodyFamily: getComputedStyle(document.body).fontFamily,
+      bodySize: getComputedStyle(document.body).fontSize,
+      translateSize: getComputedStyle(document.querySelector("#translate")).fontSize,
+      restoreSize: getComputedStyle(document.querySelector("#restore")).fontSize,
+      sourceSelectSize: getComputedStyle(document.querySelector("#source-language")).fontSize,
+    }));
+    await extPopup.close();
+    assert.equal(popupFont.bodySize, "14px", "Edge chrome-extension:// popup body must not shrink to 75% (10.5px)");
+    assert.equal(popupFont.translateSize, "14px", "Edge popup #translate button must be 14px");
+    assert.equal(popupFont.restoreSize, "14px", "Edge popup #restore button must be 14px");
+    assert.equal(popupFont.sourceSelectSize, "14px", "Edge popup language select must be 14px");
+    assert.equal(popupFont.bodyFamily, popupFont.htmlFamily, "Edge popup body must inherit root font-family");
     report.embeddedHanAndEdgePolish = true;
   });
   await context.close(); context = undefined;
