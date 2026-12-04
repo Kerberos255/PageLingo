@@ -1,3 +1,4 @@
+import { isEdgeEdition } from "../../shared/edition";
 import {
   getModelPair,
   listModelPairs,
@@ -222,6 +223,7 @@ export async function fetchLatestPairs(
   keys: readonly string[],
   timeoutMs = 15_000,
 ): Promise<Map<string, BergamotModelPair>> {
+  if (isEdgeEdition()) return new Map();
   const wanted = new Set(keys.filter((key) => listModelPairs().some((pair) => pair.key === key)));
   if (wanted.size === 0) return new Map();
 

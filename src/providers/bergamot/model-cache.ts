@@ -1,3 +1,5 @@
+import { EDGE_LANGUAGE_PACK_CHANNEL, isEdgeEdition } from "../../shared/edition";
+import { readResponseBytesWithLimit } from "../../shared/bounded-fetch";
 import { decompress as decompressZstd } from "fzstd";
 import type { BergamotModelAsset, BergamotModelPair } from "./model-manifest";
 import type { WorkerModelBundle, WorkerModelFile } from "./protocol";
@@ -29,6 +31,17 @@ async function decompressZstandard(response: Response, expectedBytes: number): P
   return output.buffer.slice(output.byteOffset, output.byteOffset + output.byteLength) as ArrayBuffer;
 }
 
+// GCS may serve a .gz object as its original compressed bytes or decode a
+// gzip-encoded object in transit. In either case check the exact pinned result.
+async function decodeGzip(response: Response, limit: number): Promise<ArrayBuffer> {
+  const bytes = await readResponseBytesWithLimit(response, limit + 65536, "Model download too large");
+  const input = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return input;
+  const stream = new Blob([input]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const result = await readResponseBytesWithLimit(new Response(stream), limit, "Decoded model exceeds pinned size");
+  return result.buffer.slice(result.byteOffset, result.byteOffset + result.byteLength) as ArrayBuffer;
+}
+
 async function downloadAndCacheAsset(
   asset: BergamotModelAsset,
   cache: Cache,
@@ -39,9 +52,11 @@ async function downloadAndCacheAsset(
   try {
     const response = await fetch(asset.url, { signal: controller.signal });
     if (!response.ok) throw new Error(`Model download failed (${asset.type}): HTTP ${response.status}`);
-    const buffer = asset.compression === "zstd"
-      ? await decompressZstandard(response, asset.bytes)
-      : await response.arrayBuffer();
+    const buffer = asset.compression === "gzip"
+      ? await decodeGzip(response, asset.bytes)
+      : asset.compression === "zstd"
+        ? await decompressZstandard(response, asset.bytes)
+        : await response.arrayBuffer();
     await verify(buffer, asset);
     await cache.put(asset.url, new Response(buffer, {
       headers: {
@@ -97,6 +112,7 @@ export async function loadModelAsset(
 }
 
 export async function loadModelPair(pair: BergamotModelPair): Promise<WorkerModelBundle> {
+  const announceInstall = isEdgeEdition() && !await isModelPairCached(pair);
   const files: WorkerModelFile[] = await Promise.all(
     pair.assets.map(async (asset) => ({
       type: asset.type,
@@ -104,6 +120,11 @@ export async function loadModelPair(pair: BergamotModelPair): Promise<WorkerMode
       buffer: await loadModelAsset(asset),
     })),
   );
+  if (announceInstall) {
+    const channel = new BroadcastChannel(EDGE_LANGUAGE_PACK_CHANNEL);
+    channel.postMessage(null);
+    channel.close();
+  }
   return {
     sourceLanguage: pair.sourceLanguage,
     targetLanguage: pair.targetLanguage,

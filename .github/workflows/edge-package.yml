@@ -1,0 +1,122 @@
+name: PageLingo Edge package
+on:
+  push:
+    branches: [qa/pagelingo-edge]
+  workflow_dispatch:
+  pull_request:
+    paths: [".github/workflows/edge-package.yml", "src/edge/**", "tests/edge/**"]
+permissions:
+  contents: read
+jobs:
+  edge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci && npm run verify && npm run build:edge
+      - name: Package the exact test ZIP
+        run: |
+          for dir in dist dist-edge; do
+            cmp "$dir/vendor/pdfjs/pdf.worker.mjs" node_modules/pdfjs-dist/build/pdf.worker.mjs
+            cmp "$dir/vendor/onnxruntime/ort-wasm-simd-threaded.mjs" node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs
+            cmp "$dir/vendor/onnxruntime/ort-wasm-simd-threaded.wasm" node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm
+          done
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { readFileSync } from "node:fs";
+          const firefoxManifest = JSON.parse(readFileSync("dist/manifest.json", "utf8"));
+          const edgeManifest = JSON.parse(readFileSync("dist-edge/manifest.json", "utf8"));
+          assert.ok(firefoxManifest.permissions.includes("alarms"), "Firefox must retain scheduled updates");
+          assert.deepEqual(edgeManifest.permissions, [...firefoxManifest.permissions.filter(p => p !== "alarms"), "offscreen"]);
+          assert.equal(edgeManifest.default_locale, "en");
+          assert.equal(edgeManifest.name, "__MSG_extensionName__");
+          assert.equal(edgeManifest.description, "__MSG_extensionDescription__");
+          for (const locale of ["en", "zh_CN"]) {
+            const messages = JSON.parse(readFileSync(`dist-edge/_locales/${locale}/messages.json`, "utf8"));
+            assert.equal(messages.extensionName?.message, "PageLingo", `${locale} name`);
+            assert.ok(messages.extensionDescription?.message && messages.extensionDescription.message.length <= 132, `${locale} description <= 132 chars`);
+          }
+          JS
+          mkdir -p artifacts/edge
+          (cd dist-edge && zip -q -r ../artifacts/edge/pagelingo-edge-1.1.8.zip .)
+          unzip -q artifacts/edge/pagelingo-edge-1.1.8.zip -d "$(pwd)/000-edge-package"
+          (cd artifacts/edge && sha256sum pagelingo-edge-1.1.8.zip > SHA256SUMS)
+      - name: Install actual Microsoft Edge and tools
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser-tools" --no-save --no-package-lock playwright@1.58.2
+          "$RUNNER_TEMP/browser-tools/node_modules/.bin/playwright" install msedge
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xdotool imagemagick openbox fonts-noto-cjk tesseract-ocr tesseract-ocr-chi-sim ffmpeg
+      - name: Test the unpacked delivery ZIP in Microsoft Edge
+        env:
+          PLAYWRIGHT_PATH: ${{ runner.temp }}/browser-tools/node_modules/playwright
+        run: |
+          xvfb-run -a -s '-screen 0 1440x1000x24' sh -c 'openbox >/tmp/pagelingo-openbox.log 2>&1 & node tests/edge/run.cjs "$(pwd)/000-edge-package"'
+      - name: Regress webpage, HTML5 captions and PDF in the exact ZIP
+        env:
+          PLAYWRIGHT_PATH: ${{ runner.temp }}/browser-tools/node_modules/playwright
+        run: |
+          mkdir -p edge-qa-fixtures
+          ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=darkblue:s=640x360:d=11:r=12 -c:v libvpx-vp9 -deadline realtime -y edge-qa-fixtures/clip.webm
+          convert -size 960x240 xc:white -font DejaVu-Sans -fill black -pointsize 58 -gravity center -annotate +0+0 "The library opens at nine." -type TrueColor -colorspace sRGB -quality 96 edge-qa-fixtures/scanned.jpg
+          xvfb-run -a -s '-screen 0 1440x1000x24' sh -c 'openbox >/tmp/pagelingo-openbox.log 2>&1 & node tests/edge/full-regression.cjs "$(pwd)/000-edge-package"'
+      - name: Compare packaged typography in Edge and Firefox
+        env:
+          PLAYWRIGHT_PATH: ${{ runner.temp }}/browser-tools/node_modules/playwright
+        run: |
+          "$RUNNER_TEMP/browser-tools/node_modules/.bin/playwright" install --with-deps firefox
+          node tests/edge/typography.cjs "$(pwd)/000-edge-package" "$(pwd)/dist"
+      - name: Upload browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: edge-test-evidence
+          path: artifacts/edge-evidence/
+          if-no-files-found: ignore
+      - name: Upload Edge ZIP after all checks pass
+        uses: actions/upload-artifact@v4
+        with:
+          name: pagelingo-edge-1.1.8
+          path: artifacts/edge/
+          if-no-files-found: error
+
+  windows-typography:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build:edge
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compare Edge and Firefox settings on Windows
+        run: |
+          $browserTools = Join-Path $env:RUNNER_TEMP "browser-tools"
+          npm install --prefix $browserTools --no-save --no-package-lock playwright@1.58.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $browserTools "node_modules/.bin/playwright.cmd") install firefox
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PLAYWRIGHT_PATH = Join-Path $browserTools "node_modules/playwright"
+          node tests/edge/typography.cjs dist-edge dist
+      - name: Upload Windows screenshots and computed font metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-typography-evidence
+          path: artifacts/edge-evidence/
+          if-no-files-found: ignore

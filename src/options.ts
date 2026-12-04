@@ -1,3 +1,4 @@
+import { browserProduct, EDGE_LANGUAGE_PACK_CHANNEL, isEdgeEdition } from "./shared/edition";
 import {
     createGlossaryId,
     glossaryEntriesToText,
@@ -158,6 +159,9 @@ let alwaysTranslateLanguages: string[] = [];
 let activeRuleManagerGroup: RuleGroupKey | null = null;
 let sourceLanguages: LanguageOption[] = [];
 let packs: LanguagePackInfo[] = [];
+let packRefreshPending = false;
+let packRefreshQueued = false;
+let packOperations = 0;
 let currentImageOcrStatus: ImageOcrStatus | undefined;
 let glossaryCollections: GlossaryCollection[] = [];
 let editingGlossaryId: string | null = null;
@@ -199,6 +203,39 @@ function applyCatalog(catalog: LanguageCatalog): void {
     }
     renderPacks();
     renderPackPicker();
+}
+
+// The Edge offscreen translator can populate its model cache while settings is open.
+async function refreshVisibleEdgeLanguagePacks(modelInstalled = false): Promise<void> {
+    if (location.hash !== "#languages" || (!modelInstalled && document.hidden) || !packs.length) return;
+    if (packRefreshPending || packOperations > 0) {
+        packRefreshQueued ||= modelInstalled;
+        return;
+    }
+    const previous = packs;
+    packRefreshPending = true;
+    try {
+        const response = await sendRuntimeMessage<OptionsRuntimeResponse>({ type: "get-language-catalog" });
+        if (!response?.ok || !response.catalog || packs !== previous || packOperations > 0) return;
+        const next = [...response.catalog.packs].sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
+        if (JSON.stringify(next) === JSON.stringify(previous)) return;
+        const selected = packSelect?.value;
+        packs = next;
+        renderPacks();
+        renderPackPicker();
+        if (packSelect && selected && Array.from(packSelect.options).some((option) => option.value === selected)) packSelect.value = selected;
+    } catch (error) {
+        console.warn("[PageLingo] Could not refresh offline language packs", error);
+    } finally {
+        packRefreshPending = false;
+        flushLanguagePackRefresh();
+    }
+}
+
+function flushLanguagePackRefresh(): void {
+    if (!packRefreshQueued || packRefreshPending || packOperations > 0) return;
+    packRefreshQueued = false;
+    void refreshVisibleEdgeLanguagePacks(true);
 }
 
 function fillSelect(select: HTMLSelectElement | null, languages: readonly LanguageOption[]): void {
@@ -506,6 +543,7 @@ async function changePack(pack: LanguagePackInfo, button: HTMLButtonElement): Pr
     const deleting = pack.installed;
     button.textContent = deleting ? "删除中…" : "下载中…";
     showSaved(deleting ? `正在删除 ${pack.label}` : `正在下载 ${pack.label} · ${formatBytes(pack.totalBytes - pack.installedBytes)}`, 30_000);
+    packOperations += 1;
     try {
         const response = await sendRuntimeMessage<OptionsRuntimeResponse>({ type: deleting ? "delete-language-pack" : "download-language-pack", language: pack.language });
         if (!response?.ok || !response.pack)
@@ -520,12 +558,17 @@ async function changePack(pack: LanguagePackInfo, button: HTMLButtonElement): Pr
         button.textContent = actionLabel;
         showSaved(error instanceof Error ? error.message : String(error), 5000);
     }
+    finally {
+        packOperations -= 1;
+        flushLanguagePackRefresh();
+    }
 }
 
 async function updatePack(pack: LanguagePackInfo, button: HTMLButtonElement): Promise<void> {
     button.disabled = true;
     button.textContent = "更新中…";
     showSaved(`正在更新 ${pack.label}…`, 60_000);
+    packOperations += 1;
     try {
         const response = await sendRuntimeMessage<OptionsRuntimeResponse>({ type: "update-language-pack", language: pack.language });
         if (!response?.ok || !response.catalog)
@@ -537,6 +580,10 @@ async function updatePack(pack: LanguagePackInfo, button: HTMLButtonElement): Pr
         button.disabled = false;
         button.textContent = "更新";
         showSaved(error instanceof Error ? error.message : String(error), 5000);
+    }
+    finally {
+        packOperations -= 1;
+        flushLanguagePackRefresh();
     }
 }
 
@@ -664,7 +711,7 @@ function renderImageOcrStatus(current: ImageOcrStatus): void {
     const activeLabel = activeProfile?.label ?? "多语种通用（默认）";
     const layoutNote = current.docLayoutInstalled ? " · 含 PDF 版面识别" : "";
     imageStatus.textContent = !current.runtimeSupported
-        ? "当前 Firefox 环境不支持本地文字识别"
+        ? `当前 ${browserProduct} 环境不支持本地文字识别`
         : `${activeLabel} · ${current.installed ? "已下载" : "可下载"} ${formatBytes(current.totalBytes)}${layoutNote}`;
     imageOcrAction.textContent = current.installed ? "删除当前包" : "下载当前包";
     imageOcrAction.disabled = !current.installed && !current.runtimeSupported;
@@ -889,6 +936,14 @@ for (const item of navItems) {
 }
 
 window.addEventListener("hashchange", () => selectSettingsPage(location.hash.slice(1) || "translation"));
+if (isEdgeEdition()) {
+    const refreshPacks = () => void refreshVisibleEdgeLanguagePacks();
+    const modelCacheChannel = new BroadcastChannel(EDGE_LANGUAGE_PACK_CHANNEL);
+    modelCacheChannel.addEventListener("message", () => void refreshVisibleEdgeLanguagePacks(true));
+    window.addEventListener("hashchange", refreshPacks);
+    window.addEventListener("focus", refreshPacks);
+    document.addEventListener("visibilitychange", refreshPacks);
+}
 
 if (autoToggle) {
     autoToggle.addEventListener("change", () => void saveAutoTranslateEnabled(autoToggle.checked).then(() => showSaved()));
@@ -962,7 +1017,7 @@ if (checkUpdates) {
         void (async () => {
             checkUpdates.disabled = true;
             checkUpdates.textContent = "检查中…";
-            showSaved("正在检查 Firefox 模型更新…", 60_000);
+            showSaved("正在检查模型更新…", 60_000);
             try {
                 const response = await sendRuntimeMessage<OptionsRuntimeResponse>({ type: "check-model-updates" });
                 if (!response?.ok || !response.catalog)
