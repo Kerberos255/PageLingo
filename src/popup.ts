@@ -3,7 +3,6 @@ import {
   languageLabel,
   loadSettings,
   normalizeDetectedLanguage,
-  saveAutoTranslateEnabled,
   saveDisplayMode,
   saveSiteRules,
   saveTargetLanguage,
@@ -58,7 +57,7 @@ const textResultEl = document.querySelector<HTMLElement>("#text-translate-result
 const textResultLangEl = document.querySelector<HTMLElement>("#text-translate-result-lang");
 const textCopyButton = document.querySelector<HTMLButtonElement>("#text-translate-copy");
 const textRetryButton = document.querySelector<HTMLButtonElement>("#text-translate-retry");
-const textEngineLabelEl = document.querySelector<HTMLElement>("#text-engine-label");
+const textEngineSelect = document.querySelector<HTMLSelectElement>("#text-active-engine");
 let currentHostname = "";
 let currentTabUrl = "";
 let neverTranslateSites: string[] = [];
@@ -72,6 +71,7 @@ let lastTextDetectedLanguage: string | null = null;
 let textTranslateSeq = 0;
 let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 let pageTranslated = false;
+let pageActionInFlight = false;
 let engineSwitchedSinceTranslate = false;
 let lastTextTranslationKey = "";
 
@@ -103,6 +103,13 @@ interface LanguageResponse {
 let activeEngineId = LOCAL_TRANSLATION_ENGINE_ID;
 let configuredEngines: EngineItemView[] = [];
 
+function setStatus(message: string, isError = false): void {
+  if (!statusEl) return;
+  statusEl.textContent = message;
+  if (isError && message) statusEl.dataset.tone = "error";
+  else delete statusEl.dataset.tone;
+}
+
 async function activeTab(): Promise<browser.tabs.Tab> {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) throw new Error("找不到当前标签页");
@@ -133,19 +140,9 @@ function setActiveTab(tabName: "page" | "text"): void {
   }
 }
 
-function engineLabel(id: string): string {
-  if (id === LOCAL_TRANSLATION_ENGINE_ID) return "Firefox 本地翻译";
-  if (id === BUILTIN_MICROSOFT_ENGINE_ID) return "微软翻译";
-  if (id === BUILTIN_GOOGLE_ENGINE_ID) return "Google 翻译";
-  return configuredEngines.find((item) => item.id === id)?.name ?? "外部引擎";
-}
-
-function renderEngineSelect(): void {
-  if (!engineSelect) {
-    if (textEngineLabelEl) textEngineLabelEl.textContent = engineLabel(activeEngineId);
-    return;
-  }
-  engineSelect.replaceChildren();
+function populateEngineSelect(select: HTMLSelectElement | null): void {
+  if (!select) return;
+  select.replaceChildren();
   const builtins: Array<{ id: string; label: string }> = [
     { id: LOCAL_TRANSLATION_ENGINE_ID, label: "Firefox 本地翻译" },
     { id: BUILTIN_MICROSOFT_ENGINE_ID, label: "微软翻译" },
@@ -155,20 +152,24 @@ function renderEngineSelect(): void {
     const option = document.createElement("option");
     option.value = item.id;
     option.textContent = item.label;
-    engineSelect.append(option);
+    select.append(option);
   }
   for (const engine of configuredEngines.filter((item) => item.enabled)) {
     const option = document.createElement("option");
     option.value = engine.id;
     option.textContent = engine.name;
-    engineSelect.append(option);
+    select.append(option);
   }
-  engineSelect.value = activeEngineId;
-  if (engineSelect.value !== activeEngineId) {
+  select.value = activeEngineId;
+  if (select.value !== activeEngineId) {
     activeEngineId = LOCAL_TRANSLATION_ENGINE_ID;
-    engineSelect.value = LOCAL_TRANSLATION_ENGINE_ID;
+    select.value = LOCAL_TRANSLATION_ENGINE_ID;
   }
-  if (textEngineLabelEl) textEngineLabelEl.textContent = engineLabel(activeEngineId);
+}
+
+function renderEngineSelect(): void {
+  populateEngineSelect(engineSelect);
+  populateEngineSelect(textEngineSelect);
 }
 
 function applyEngineState(state: EngineStateResponse["state"]): void {
@@ -188,15 +189,25 @@ async function refreshEngines(): Promise<void> {
   }
 }
 
+function engineLabel(id: string): string {
+  if (id === LOCAL_TRANSLATION_ENGINE_ID) return "Firefox 本地翻译";
+  if (id === BUILTIN_MICROSOFT_ENGINE_ID) return "微软翻译";
+  if (id === BUILTIN_GOOGLE_ENGINE_ID) return "Google 翻译";
+  return configuredEngines.find((item) => item.id === id)?.name ?? "外部翻译引擎";
+}
+
+let toggleShortcutLabel = "Alt+Q";
+
 function syncTranslateButton(): void {
   if (!translate) return;
   const forceMode = pageTranslated && !engineSwitchedSinceTranslate;
   translate.textContent = forceMode ? "重新翻译" : "翻译本页";
-  translate.title = forceMode ? "跳过缓存，重新翻译当前页面" : "";
+  translate.title = forceMode
+    ? "跳过缓存，重新翻译当前页面"
+    : (toggleShortcutLabel ? `快捷键：${toggleShortcutLabel}（再按一次恢复原文）` : "");
 }
 
 async function switchEngine(nextId: string): Promise<void> {
-  if (!engineSelect) return;
   const previousId = activeEngineId;
   try {
     if (nextId !== LOCAL_TRANSLATION_ENGINE_ID) {
@@ -205,13 +216,15 @@ async function switchEngine(nextId: string): Promise<void> {
       if (!builtinFree && !engine) throw new Error("找不到所选翻译引擎");
       const granted = await requestExternalTranslationConsent(Boolean(engine?.hasApiKey));
       if (!granted) {
-        engineSelect.value = previousId;
+        if (engineSelect) engineSelect.value = previousId;
+        if (textEngineSelect) textEngineSelect.value = previousId;
         throw new Error("未授权向外部翻译服务发送网页内容");
       }
     }
     const response = await sendRuntimeMessage<EngineStateResponse>({ type: "set-active-translation-engine", id: nextId });
     if (!response?.ok || !response.state) {
-      engineSelect.value = previousId;
+      if (engineSelect) engineSelect.value = previousId;
+      if (textEngineSelect) textEngineSelect.value = previousId;
       throw new Error(response?.error ?? "切换翻译引擎失败");
     }
     applyEngineState(response.state);
@@ -230,13 +243,19 @@ async function switchEngine(nextId: string): Promise<void> {
     syncTranslateButton();
     if (statusEl && !statusEl.textContent?.startsWith("暂不支持")) {
       const label = engineLabel(activeEngineId);
-      statusEl.textContent = translatedNow
+      setStatus(translatedNow
         ? `已切换到 ${label}，可点击「翻译本页」重新翻译`
-        : `已切换到 ${label}`;
+        : `已切换到 ${label}`);
+    }
+    if (panelText && !panelText.hidden && textInput?.value.trim() && textResultWrap && !textResultWrap.hidden) {
+      void translateInputText();
     }
   } catch (error) {
-    engineSelect.value = previousId;
-    if (statusEl) statusEl.textContent = error instanceof Error ? error.message : String(error);
+    if (engineSelect) engineSelect.value = previousId;
+    if (textEngineSelect) textEngineSelect.value = previousId;
+    const msg = error instanceof Error ? error.message : String(error);
+    setStatus(msg, true);
+    if (panelText && !panelText.hidden) setTextMeta(msg, true);
   }
 }
 
@@ -265,10 +284,17 @@ function setMode(mode: DisplayMode): void {
   }
 }
 
-async function routeSupported(source: string, target: string): Promise<boolean> {
-  if (source === target) return false;
-  const response = await sendRuntimeMessage<{ ok?: boolean; supported?: boolean }>({ type: "can-translate", sourceLanguage: source, targetLanguage: target });
-  return response?.ok === true && response.supported === true;
+async function routeSupported(source: string, target: string): Promise<{ supported: boolean; reason?: string }> {
+  if (source === target) return { supported: false, reason: "invalid-pair" };
+  const response = await sendRuntimeMessage<{ ok?: boolean; supported?: boolean; reason?: string }>({
+    type: "can-translate",
+    sourceLanguage: source,
+    targetLanguage: target,
+  });
+  return {
+    supported: response?.ok === true && response.supported === true,
+    ...(typeof response?.reason === "string" ? { reason: response.reason } : {}),
+  };
 }
 
 async function refreshLanguage(): Promise<void> {
@@ -288,10 +314,20 @@ async function refreshLanguage(): Promise<void> {
 
     const source = sourceSelect?.value === "auto" ? detectedCode : sourceSelect?.value;
     const target = targetSelect?.value;
-    if (source && target && source !== target && !await routeSupported(source, target)) {
-      if (statusEl) statusEl.textContent = `暂不支持 ${languageLabel(source)} → ${languageLabel(target)}`;
-    } else if (statusEl && statusEl.textContent?.startsWith("暂不支持")) {
-      statusEl.textContent = "";
+    if (source && target && source !== target) {
+      const check = await routeSupported(source, target);
+      if (!check.supported) {
+        setStatus(
+          check.reason === "external-consent-required"
+            ? "外部翻译引擎尚未授权数据权限，请在设置页授权后再试"
+            : `暂不支持 ${languageLabel(source)} → ${languageLabel(target)}`,
+          true,
+        );
+      } else if (statusEl && (statusEl.textContent?.startsWith("暂不支持") || statusEl.textContent?.startsWith("外部翻译引擎尚未授权"))) {
+        setStatus("");
+      }
+    } else if (statusEl && (statusEl.textContent?.startsWith("暂不支持") || statusEl.textContent?.startsWith("外部翻译引擎尚未授权"))) {
+      setStatus("");
     }
     refreshSiteAuto();
   } catch {
@@ -304,12 +340,16 @@ async function refreshLanguage(): Promise<void> {
 }
 
 async function send(type: "translate-page" | "restore-page"): Promise<void> {
+  if (pageActionInFlight) return;
+  pageActionInFlight = true;
+  if (translate) translate.disabled = true;
+  if (restore) restore.disabled = true;
   const bypassCache = type === "translate-page" && pageTranslated && !engineSwitchedSinceTranslate;
-  if (statusEl) {
-    statusEl.textContent = type === "translate-page"
+  setStatus(
+    type === "translate-page"
       ? (bypassCache ? "正在跳过缓存重新翻译…" : "正在翻译…")
-      : "恢复中…";
-  }
+      : "恢复中…",
+  );
   try {
     const tab = await activeTab();
     const results = await sendAllVisibleFramesMessage<{ok?: boolean; count?: number; failedCount?: number; error?: string}>(tab.id!, {
@@ -334,17 +374,21 @@ async function send(type: "translate-page" | "restore-page"): Promise<void> {
       engineSwitchedSinceTranslate = false;
     }
     syncTranslateButton();
-    if (statusEl) {
-      if (type === "translate-page") {
-        statusEl.textContent = totalCount === 0 && !totalFailed
+    if (type === "translate-page") {
+      setStatus(
+        totalCount === 0 && !totalFailed
           ? ""
-          : `${bypassCache ? "已重新翻译" : "已翻译"} ${totalCount} 个段落${totalFailed ? `；${totalFailed} 个未完成，已保留原文` : ""}`;
-      } else {
-        statusEl.textContent = "已恢复原文";
-      }
+          : `${bypassCache ? "已重新翻译" : "已翻译"} ${totalCount} 个段落${totalFailed ? `；${totalFailed} 个未完成，已保留原文` : ""}`,
+      );
+    } else {
+      setStatus("已恢复原文");
     }
   } catch (error) {
-    if (statusEl) statusEl.textContent = error instanceof Error ? error.message : String(error);
+    setStatus(error instanceof Error ? error.message : String(error), true);
+  } finally {
+    pageActionInFlight = false;
+    if (translate) translate.disabled = false;
+    if (restore) restore.disabled = false;
   }
 }
 
@@ -429,7 +473,8 @@ async function translateInputText(): Promise<void> {
         const pivot = (targetLanguage === "zh-Hans" || targetLanguage === "zh-Hant")
           ? "en"
           : (storedTargetLanguage && storedTargetLanguage !== sourceLanguage ? storedTargetLanguage : "zh-Hans");
-        if (pivot !== sourceLanguage && await routeSupported(sourceLanguage, pivot)) {
+        const pivotCheck = pivot !== sourceLanguage ? await routeSupported(sourceLanguage, pivot) : { supported: false };
+        if (pivotCheck.supported) {
           targetLanguage = pivot;
         } else {
           throw new Error("输入文本已经是目标语言");
@@ -439,8 +484,13 @@ async function translateInputText(): Promise<void> {
       }
     }
 
-    if (activeEngineId === LOCAL_TRANSLATION_ENGINE_ID && !await routeSupported(sourceLanguage, targetLanguage)) {
-      throw new Error(`暂不支持 ${languageLabel(sourceLanguage)} → ${languageLabel(targetLanguage)}`);
+    const routeCheck = await routeSupported(sourceLanguage, targetLanguage);
+    if (!routeCheck.supported) {
+      throw new Error(
+        routeCheck.reason === "external-consent-required"
+          ? "外部翻译引擎尚未授权数据权限，请在设置页授权后再试"
+          : `暂不支持 ${languageLabel(sourceLanguage)} → ${languageLabel(targetLanguage)}`,
+      );
     }
 
     const requestKey = `${activeEngineId}\u0000${sourceLanguage}\u0000${targetLanguage}\u0000${raw}`;
@@ -453,6 +503,7 @@ async function translateInputText(): Promise<void> {
       sourceLanguage,
       targetLanguage,
       settings.builtinGlossaryEnabled,
+      settings.enabledBuiltinDomains,
     );
     const provider = new RuntimeMessageProvider();
     const lines = raw.replace(/\r\n?/g, "\n").split("\n");
@@ -521,7 +572,22 @@ function swapTextLanguages(): void {
 
 function openReaderPage(pdfUrl?: string): void {
   const baseUrl = browser.runtime.getURL("reader.html");
-  const targetUrl = pdfUrl && isPdfTabUrl(pdfUrl) ? `${baseUrl}?url=${encodeURIComponent(pdfUrl)}` : baseUrl;
+  let targetUrl = baseUrl;
+  if (pdfUrl && isPdfTabUrl(pdfUrl)) {
+    try {
+      const parsed = new URL(pdfUrl);
+      if (parsed.protocol === "file:") {
+        const params = new URLSearchParams({ localPdf: "1" });
+        const name = decodeURIComponent(parsed.pathname.split("/").pop() || "");
+        if (name) params.set("name", name);
+        targetUrl = `${baseUrl}?${params.toString()}`;
+      } else {
+        targetUrl = `${baseUrl}?url=${encodeURIComponent(pdfUrl)}`;
+      }
+    } catch {
+      targetUrl = baseUrl;
+    }
+  }
   void browser.tabs.create({ url: targetUrl }).then(() => window.close()).catch(() => undefined);
 }
 
@@ -540,7 +606,9 @@ for (const btn of tabButtons) {
 
 translate?.addEventListener("click", () => void send("translate-page"));
 restore?.addEventListener("click", () => void send("restore-page"));
-settingsButton?.addEventListener("click", () => void browser.runtime.openOptionsPage());
+settingsButton?.addEventListener("click", () => {
+  void browser.runtime.openOptionsPage().then(() => window.close()).catch(() => undefined);
+});
 openReaderButton?.addEventListener("click", () => openReaderPage(currentTabUrl));
 openCurrentPdfButton?.addEventListener("click", () => openReaderPage(currentTabUrl));
 sourceSelect?.addEventListener("change", () => void refreshLanguage());
@@ -549,6 +617,7 @@ targetSelect?.addEventListener("change", () => {
   void saveTargetLanguage(targetSelect.value).then(() => refreshLanguage());
 });
 engineSelect?.addEventListener("change", () => void switchEngine(engineSelect.value));
+textEngineSelect?.addEventListener("change", () => void switchEngine(textEngineSelect.value));
 textSubmitButton?.addEventListener("click", () => void translateInputText());
 textRetryButton?.addEventListener("click", () => void translateInputText());
 textSwapButton?.addEventListener("click", () => swapTextLanguages());
@@ -617,26 +686,34 @@ siteAuto?.addEventListener("change", () => {
   if (!currentHostname) return;
   const normalized = currentHostname.replace(/^www\./, "").toLowerCase();
   if (siteAuto.checked) {
-    globalAutoEnabled = true;
     neverTranslateSites = neverTranslateSites.filter((site) => site !== normalized);
     alwaysTranslateSites = Array.from(new Set([...alwaysTranslateSites, normalized])).sort();
-    void Promise.all([
-      saveAutoTranslateEnabled(true),
-      saveSiteRules(neverTranslateSites, alwaysTranslateSites),
-    ]).then(refreshSiteAuto);
+    void saveSiteRules(neverTranslateSites, alwaysTranslateSites).then(refreshSiteAuto);
   } else {
     alwaysTranslateSites = alwaysTranslateSites.filter((site) => site !== normalized);
-    neverTranslateSites = Array.from(new Set([...neverTranslateSites, normalized])).sort();
+    const alwaysLanguage = Boolean(detectedCode && alwaysTranslateLanguages.includes(detectedCode));
+    const neverLanguage = Boolean(detectedCode && neverTranslateLanguages.includes(detectedCode));
+    const wouldStillAutoTranslate = alwaysLanguage || (globalAutoEnabled && !neverLanguage);
+    if (wouldStillAutoTranslate) {
+      neverTranslateSites = Array.from(new Set([...neverTranslateSites, normalized])).sort();
+    } else {
+      neverTranslateSites = neverTranslateSites.filter((site) => site !== normalized);
+    }
     void saveSiteRules(neverTranslateSites, alwaysTranslateSites).then(refreshSiteAuto);
   }
 });
 
 void (async () => {
-  const [stored, catalogResponse] = await Promise.all([
+  const [stored, catalogResponse, commands] = await Promise.all([
     loadSettings(),
     sendRuntimeMessage<CatalogResponse>({ type: "get-language-catalog" }),
+    browser.commands?.getAll?.().catch(() => []) ?? Promise.resolve([]),
     refreshEngines(),
   ]);
+  const toggleCmd = Array.isArray(commands)
+    ? commands.find((cmd) => cmd.name === "toggle-page-translation")
+    : undefined;
+  if (toggleCmd?.shortcut) toggleShortcutLabel = toggleCmd.shortcut;
   const catalog = catalogResponse?.catalog;
   const sourceLanguages = catalog?.sourceLanguages ?? [{ code: "en", label: "English" }];
   const targetLanguages = catalog?.targetLanguages ?? [{ code: "zh-Hans", label: "简体中文" }];

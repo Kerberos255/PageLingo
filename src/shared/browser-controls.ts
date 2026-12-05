@@ -1,0 +1,183 @@
+import { loadSettings } from "./settings";
+import { sendFrameMessage } from "./main-frame-message";
+
+const IMAGE_MENU_ID = "pagelingo-translate-image";
+const PAGE_MENU_ID = "pagelingo-translate-page";
+const SELECTION_MENU_ID = "pagelingo-translate-selection";
+const LEGACY_RETRANSLATE_SEGMENT_MENU_ID = "pagelingo-retranslate-segment";
+const OPEN_PDF_MENU_ID = "pagelingo-open-pdf-reader";
+
+export const TOGGLE_PAGE_TRANSLATION_COMMAND = "toggle-page-translation";
+
+interface ContextMenuFrameInfo {
+  frameId?: number | undefined;
+  srcUrl?: string | undefined;
+}
+
+function parsePdfTabUrl(rawUrl: string): { kind: "remote" | "local"; url: string; fileName: string } | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:" && parsed.protocol !== "file:") return null;
+    const isPdf = /\.pdf$/i.test(parsed.pathname) || parsed.searchParams.get("format")?.toLowerCase() === "pdf";
+    if (!isPdf) return null;
+    const rawName = decodeURIComponent(parsed.pathname.split("/").pop() || "");
+    return {
+      kind: parsed.protocol === "file:" ? "local" : "remote",
+      url: rawUrl,
+      fileName: rawName,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function buildReaderUrlForPdf(rawUrl: string): string {
+  const baseUrl = browser.runtime.getURL("reader.html");
+  const info = parsePdfTabUrl(rawUrl);
+  if (!info) return baseUrl;
+  if (info.kind === "local") {
+    const params = new URLSearchParams({ localPdf: "1" });
+    if (info.fileName) params.set("name", info.fileName);
+    return `${baseUrl}?${params.toString()}`;
+  }
+  return `${baseUrl}?url=${encodeURIComponent(info.url)}`;
+}
+
+async function removeContextMenu(id: string): Promise<void> {
+  try {
+    await browser.contextMenus.remove(id);
+  } catch {
+    // Missing menu is expected during first startup.
+  }
+}
+
+export async function syncContextMenus(): Promise<void> {
+  await Promise.all([
+    removeContextMenu(IMAGE_MENU_ID),
+    removeContextMenu(PAGE_MENU_ID),
+    removeContextMenu(SELECTION_MENU_ID),
+    removeContextMenu(LEGACY_RETRANSLATE_SEGMENT_MENU_ID),
+    removeContextMenu(OPEN_PDF_MENU_ID),
+  ]);
+  const settings = await loadSettings();
+  // Firefox folds an extension's context menu into a submenu whenever >=2 items are
+  // simultaneously visible in the same context. Keep page, selection, and image actions
+  // disjoint so each stays directly clickable in the top-level menu before and after translation.
+  browser.contextMenus.create({
+    id: SELECTION_MENU_ID,
+    title: "PageLingo · 翻译所选内容",
+    contexts: ["selection"],
+  });
+  browser.contextMenus.create({
+    id: PAGE_MENU_ID,
+    title: "PageLingo · 翻译本页",
+    contexts: ["page", "link"],
+  });
+  browser.contextMenus.create({
+    id: OPEN_PDF_MENU_ID,
+    title: "PageLingo · 在阅读器中打开 PDF",
+    contexts: ["link"],
+    targetUrlPatterns: ["http://*/*.pdf*", "https://*/*.pdf*", "http://*/*.PDF*", "https://*/*.PDF*"],
+  });
+  if (settings.imageTranslationEnabled) {
+    browser.contextMenus.create({
+      id: IMAGE_MENU_ID,
+      title: "PageLingo · 翻译图片",
+      contexts: ["image"],
+    });
+  }
+}
+
+function sendContextMessage(
+  tabId: number,
+  info: browser.contextMenus.OnClickData | ContextMenuFrameInfo,
+  message: unknown,
+): Promise<unknown> {
+  const options = typeof info.frameId === "number" ? { frameId: info.frameId } : undefined;
+  return browser.tabs.sendMessage(tabId, message, options);
+}
+
+async function refreshContextMenuTitles(
+  info: ContextMenuFrameInfo,
+  tab?: browser.tabs.Tab,
+): Promise<void> {
+  if (!tab?.id) return;
+  try {
+    const state = await sendContextMessage(tab.id, info, {
+      type: "get-context-menu-state",
+      srcUrl: typeof info.srcUrl === "string" ? info.srcUrl : undefined,
+    }) as { pageTranslated?: boolean; imageTranslated?: boolean } | undefined;
+    await browser.contextMenus.update(PAGE_MENU_ID, {
+      title: state?.pageTranslated ? "PageLingo · 显示原文" : "PageLingo · 翻译本页",
+    });
+    if (typeof info.srcUrl === "string") {
+      try {
+        await browser.contextMenus.update(IMAGE_MENU_ID, {
+          title: state?.imageTranslated ? "PageLingo · 还原图片" : "PageLingo · 翻译图片",
+        });
+      } catch {
+        // Image translation may be disabled, so the image menu may not exist.
+      }
+    }
+    if (typeof browser.contextMenus.refresh === "function") await browser.contextMenus.refresh();
+  } catch {
+    try {
+      await browser.contextMenus.update(PAGE_MENU_ID, { title: "PageLingo · 翻译本页" });
+      if (typeof browser.contextMenus.refresh === "function") await browser.contextMenus.refresh();
+    } catch {
+      // Ignore if menu is not ready yet.
+    }
+  }
+}
+
+async function handleTogglePageCommand(explicitTab?: browser.tabs.Tab): Promise<void> {
+  const tab = explicitTab?.id
+    ? explicitTab
+    : (await browser.tabs.query({ active: true, currentWindow: true }))[0];
+  if (!tab?.id) return;
+  if (typeof tab.url === "string" && parsePdfTabUrl(tab.url)) {
+    await browser.tabs.create({ url: buildReaderUrlForPdf(tab.url) }).catch(() => undefined);
+    return;
+  }
+  await sendFrameMessage(tab.id, 0, { type: "toggle-page-translation" }).catch(() => undefined);
+}
+
+export function initializeBrowserControls(): void {
+  browser.contextMenus.onClicked.addListener((info, tab) => {
+    if (!tab?.id) return;
+    if (info.menuItemId === SELECTION_MENU_ID) {
+      const selectionText = typeof info.selectionText === "string" ? info.selectionText : undefined;
+      void sendFrameMessage(tab.id, info.frameId ?? 0, {
+        type: "translate-selection",
+        selectionText,
+      }).catch(() => undefined);
+      return;
+    }
+    if (info.menuItemId === OPEN_PDF_MENU_ID && typeof info.linkUrl === "string") {
+      void browser.tabs.create({ url: buildReaderUrlForPdf(info.linkUrl) }).catch(() => undefined);
+      return;
+    }
+    if (info.menuItemId === IMAGE_MENU_ID && typeof info.srcUrl === "string") {
+      void sendFrameMessage(tab.id, info.frameId ?? 0, { type: "toggle-image-translation", srcUrl: info.srcUrl }).catch(() => undefined);
+      return;
+    }
+    if (info.menuItemId === PAGE_MENU_ID) {
+      void sendFrameMessage(tab.id, info.frameId ?? 0, { type: "toggle-page-translation" }).catch(() => undefined);
+    }
+  });
+  browser.contextMenus.onShown?.addListener((info, tab) => {
+    void refreshContextMenuTitles(info, tab);
+  });
+  browser.commands?.onCommand?.addListener((command, tab) => {
+    if (command === TOGGLE_PAGE_TRANSLATION_COMMAND) {
+      void handleTogglePageCommand(tab);
+    }
+  });
+  browser.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName === "local" && changes.imageTranslationEnabled) void syncContextMenus();
+  });
+  browser.runtime.onInstalled.addListener(() => void syncContextMenus());
+  browser.runtime.onStartup.addListener(() => void syncContextMenus());
+  void syncContextMenus();
+}

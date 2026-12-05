@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.2.0 — 2026-12-05
+
+### Added
+
+- **Single keyboard shortcut `Alt+Q` (`toggle-page-translation`)**:
+  - Press `Alt+Q` on any webpage to translate the page, and press `Alt+Q` again to restore the original text. On remote PDF tabs, `Alt+Q` opens the PDF directly in PageLingo's Reader; on local `file:///*.pdf` tabs, it opens Reader with clear drag-and-drop guidance.
+  - Displays the active shortcut dynamically in both Popup tooltips and Settings (reflecting user customization in browser shortcut settings).
+- **Curated built-in domain glossaries & zero-dependency file import/export (`src/shared/glossary-domains.ts`, `src/shared/glossary-import.ts`)**:
+  - Added 5 opt-in built-in domain packs (off by default, toggleable independently, searchable preview dialog, and one-click "Copy as custom"): 编程与 AI 开发, 医学与生命科学, 金融与商业, 学术与数理科研, and 人文与历史专名. Chinese replacement pairs apply only when translating into Simplified Chinese (`zh-Hans`), while protected proper nouns apply across all language pairs; user rules always take precedence.
+  - Added zero-dependency drag-and-drop / file-picker glossary import supporting `.txt`, `.csv`, `.tsv`, and Excel `.xlsx` (reusing the built-in ZIP reader, automatic header detection, BOM handling, and deduplicating merge) plus `.txt` and UTF-8 BOM `.csv` export.
+- **Unified bilingual extension metadata (`public/_locales/`)**:
+  - Added `en` (`PageLingo - Offline Web, PDF & Image`) and `zh_CN` (`PageLingo - 本地离线网页、PDF与图片翻译`) locale files with localized descriptions and shortcut labels shared across Firefox and Microsoft Edge.
+- **In-place external engine editing & Popup Text-tab engine selector**:
+  - Existing external engines can now be edited in-place without deleting and recreating them (leaving API Key blank safely preserves the stored key for save, connection test, and model listing).
+  - Added an engine switcher directly to the Popup Text Translation tab.
+
+### Performance
+
+- **Faster cold-start & lower memory across Bergamot, OCR, DOM rendering, and PDF Reader**:
+  - Skipped redundant 52–70 MB SHA-256 re-hashing on Bergamot worker startup when cached CacheStorage headers already verify `x-pagelingo-sha256` and exact byte length.
+  - Upgraded OCR IndexedDB schema to v2 with a lightweight `meta` store so opening Settings checks cached OCR packs without loading 31–89 MB ONNX buffers into memory.
+  - Batched external translation cache writes (`setMany`) into a single IndexedDB `readwrite` transaction per batch instead of 16–20 sequential transactions.
+  - Eliminated Phase-2 `getComputedStyle()` layout thrashing during page translation by capturing `parentDisplay` and `controlHostLayout` during Phase 1 alongside shared style caches, and added a compiled RegExp fast-path (`WeakMap`) and page-level alias cache for terminology matching.
+  - Made `src/content.ts` skip idle DOM language scanning before auto-translate rules apply, run the 400 ms SPA route watcher only when translated or auto-translate is armed, avoid `document.body` MutationObserver churn on plain prose hover in `TooltipController`, and release far-page PDF right-pane snapshot canvases during eviction.
+
+### Fixed & Polished
+
+- **Popup, Reader, Selection & Subtitle fixes**:
+  - Fixed Popup per-site auto-translate toggle so enabling/disabling a site never unexpectedly mutates global `autoTranslateEnabled` or leaves stale `neverTranslateSites` entries.
+  - Fixed local `file:///*.pdf` handling in Popup and Reader (replacing broken `?url=file://...` fetch failures with a guided drop banner), disabled in-flight Popup translate/restore buttons, and closed Popup when opening Settings.
+  - Fixed `SelectionPopover` editable-area detection (`isContentEditable`), post-render viewport clamping (`repositionCard`), and clipboard write error handling; surfaced fatal errors on video subtitle badges and kept Reader dropzone keyboard activation scoped to the dropzone itself.
+  - Fixed the stretched Glossary editor "取消" button by migrating `.glossary-editor-actions` to flex layout, upgraded bilingual color presets to WCAG AA `light-dark(...)` dark-mode pairs, moved Settings toast to bottom-center with error tone styling, added confirmations before destructive deletions, synced Settings live via `storage.onChanged`, and removed obsolete scripts and dead code.
+
 ## 1.1.8 — 2026-12-04
 
 ### Fixed

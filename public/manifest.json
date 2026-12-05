@@ -1,8 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "PageLingo",
-  "version": "1.1.8",
-  "description": "Local-first, layout-preserving webpage translation for Firefox.",
+  "default_locale": "en",
+  "name": "__MSG_extensionName__",
+  "short_name": "__MSG_extensionShortName__",
+  "version": "1.2.0",
+  "description": "__MSG_extensionDescription__",
   "permissions": [
     "storage",
     "alarms",
@@ -36,6 +38,14 @@
     "default_icon": {
       "16": "icons/pagelingo-16.png",
       "32": "icons/pagelingo-32.png"
+    }
+  },
+  "commands": {
+    "toggle-page-translation": {
+      "suggested_key": {
+        "default": "Alt+Q"
+      },
+      "description": "__MSG_commandToggleTranslation__"
     }
   },
   "content_scripts": [

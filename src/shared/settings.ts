@@ -1,3 +1,5 @@
+import { normalizeEnabledBuiltinDomains } from "./glossary-domains";
+
 export type DisplayMode = "translation" | "bilingual";
 export type ModelUpdatePolicy = "auto" | "notify" | "manual";
 export type ManualSourceLanguage = "auto" | string;
@@ -30,7 +32,7 @@ export interface BilingualStyleSettings {
 }
 export interface GlossaryEntry { source:string; target:string; mode:"protect"|"replace"; caseSensitive?:boolean }
 export interface GlossaryCollection { id:string; name:string; enabled:boolean; entries:GlossaryEntry[] }
-export interface PageLingoSettings { displayMode:DisplayMode; autoTranslateEnabled:boolean; targetLanguage:string; neverTranslateSites:string[]; alwaysTranslateSites:string[]; neverTranslateLanguages:string[]; alwaysTranslateLanguages:string[]; modelUpdatePolicy:ModelUpdatePolicy; imageTranslationEnabled:boolean; imageOcrProfileId:string; selectionQuickTranslateButton:boolean; builtinGlossaryEnabled:boolean; glossaryCollections:GlossaryCollection[]; videoSubtitle:VideoSubtitleSettings; bilingualStyle:BilingualStyleSettings }
+export interface PageLingoSettings { displayMode:DisplayMode; autoTranslateEnabled:boolean; targetLanguage:string; neverTranslateSites:string[]; alwaysTranslateSites:string[]; neverTranslateLanguages:string[]; alwaysTranslateLanguages:string[]; modelUpdatePolicy:ModelUpdatePolicy; imageTranslationEnabled:boolean; imageOcrProfileId:string; selectionQuickTranslateButton:boolean; builtinGlossaryEnabled:boolean; enabledBuiltinDomains:string[]; glossaryCollections:GlossaryCollection[]; videoSubtitle:VideoSubtitleSettings; bilingualStyle:BilingualStyleSettings }
 
 export const VIDEO_SUBTITLE_COLORS = ["#ffffff", "#fde047", "#fdba74", "#7dd3fc"] as const;
 export const BILINGUAL_TRANSLATION_COLORS = ["inherit", "#2563eb", "#b45309", "#0f766e", "#6b7280"] as const;
@@ -73,6 +75,7 @@ export const DEFAULT_SETTINGS: PageLingoSettings = {
     imageOcrProfileId: "pp-ocrv6-small",
     selectionQuickTranslateButton: false,
     builtinGlossaryEnabled: true,
+    enabledBuiltinDomains: [],
     glossaryCollections: [],
     videoSubtitle: { ...DEFAULT_VIDEO_SUBTITLE_SETTINGS },
     bilingualStyle: { ...DEFAULT_BILINGUAL_STYLE },
@@ -318,6 +321,7 @@ export const SETTINGS_STORAGE_KEYS = [
     "selectionQuickTranslateButton",
     "terminologyText",
     "builtinGlossaryEnabled",
+    "enabledBuiltinDomains",
     "glossaryCollections",
     "videoSubtitle",
     "bilingualStyle",
@@ -336,6 +340,7 @@ function cloneSettings(settings: PageLingoSettings): PageLingoSettings {
         alwaysTranslateSites: [...settings.alwaysTranslateSites],
         neverTranslateLanguages: [...settings.neverTranslateLanguages],
         alwaysTranslateLanguages: [...settings.alwaysTranslateLanguages],
+        enabledBuiltinDomains: [...settings.enabledBuiltinDomains],
         glossaryCollections: settings.glossaryCollections.map((collection) => ({
             ...collection,
             entries: collection.entries.map((entry) => ({ ...entry })),
@@ -391,6 +396,7 @@ async function readSettingsFromStorage(): Promise<PageLingoSettings> {
         imageOcrProfileId: normalizeStoredImageOcrProfileId(stored.imageOcrProfileId),
         selectionQuickTranslateButton: stored.selectionQuickTranslateButton === true,
         builtinGlossaryEnabled: stored.builtinGlossaryEnabled !== false,
+        enabledBuiltinDomains: normalizeEnabledBuiltinDomains(stored.enabledBuiltinDomains),
         glossaryCollections,
         videoSubtitle: normalizeVideoSubtitleSettings(stored.videoSubtitle),
         bilingualStyle: normalizeBilingualStyle(stored.bilingualStyle),
@@ -482,6 +488,11 @@ export async function saveSelectionQuickTranslateButton(selectionQuickTranslateB
 export async function saveBuiltinGlossaryEnabled(builtinGlossaryEnabled: boolean): Promise<void> {
     invalidateSettingsCache();
     await browser.storage.local.set({ builtinGlossaryEnabled: builtinGlossaryEnabled !== false });
+}
+
+export async function saveEnabledBuiltinDomains(enabledBuiltinDomains: readonly string[]): Promise<void> {
+    invalidateSettingsCache();
+    await browser.storage.local.set({ enabledBuiltinDomains: normalizeEnabledBuiltinDomains(enabledBuiltinDomains) });
 }
 
 export async function saveGlossaryCollections(glossaryCollections: readonly GlossaryCollection[]): Promise<void> {

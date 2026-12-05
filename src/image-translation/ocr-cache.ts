@@ -49,7 +49,9 @@ type OcrProgress = (status: string) => void;
 
 const OCR_CACHE = "pagelingo-image-ocr-v1";
 const OCR_DB_NAME = "pagelingo-image-ocr-models-v1";
+const OCR_DB_VERSION = 2;
 const OCR_DB_STORE = "assets";
+const OCR_DB_META_STORE = "meta";
 const OCR_DOWNLOAD_TIMEOUT_MS = 90_000;
 const OCR_MEMORY_IDLE_MS = 5 * 60_000;
 const ocrAssetMemoryCache = new Map<string, ArrayBuffer>();
@@ -58,6 +60,12 @@ let docLayoutPromise: Promise<DocLayoutBundle> | null = null;
 let ocrDeletion: Promise<void> | null = null;
 let ocrMemoryIdleTimer: ReturnType<typeof setTimeout> | null = null;
 let activeBundleLoads = 0;
+
+interface OcrAssetMeta {
+  bytes: number;
+  sha256: string;
+  updatedAt: number;
+}
 
 function clearOcrMemoryIdleTimer(): void {
   if (ocrMemoryIdleTimer !== null) {
@@ -95,10 +103,11 @@ function cacheKey(asset: OcrModelAsset): string {
 
 function openOcrDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(OCR_DB_NAME, 1);
+    const request = indexedDB.open(OCR_DB_NAME, OCR_DB_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(OCR_DB_STORE)) db.createObjectStore(OCR_DB_STORE);
+      if (!db.objectStoreNames.contains(OCR_DB_META_STORE)) db.createObjectStore(OCR_DB_META_STORE);
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error("OCR 模型数据库打开失败"));
@@ -108,16 +117,21 @@ function openOcrDb(): Promise<IDBDatabase> {
 async function idbGetAsset(asset: OcrModelAsset): Promise<ArrayBuffer | null> {
   try {
     const db = await openOcrDb();
-    const value = await new Promise<unknown>((resolve, reject) => {
-      const tx = db.transaction(OCR_DB_STORE, "readonly");
-      const request = tx.objectStore(OCR_DB_STORE).get(asset.id);
-      request.onsuccess = () => resolve(request.result ?? null);
-      request.onerror = () => reject(request.error);
-    });
-    db.close();
+    let value: unknown;
+    try {
+      value = await new Promise<unknown>((resolve, reject) => {
+        const tx = db.transaction(OCR_DB_STORE, "readonly");
+        const request = tx.objectStore(OCR_DB_STORE).get(asset.id);
+        request.onsuccess = () => resolve(request.result ?? null);
+        request.onerror = () => reject(request.error);
+      });
+    } finally {
+      db.close();
+    }
     if (!(value instanceof ArrayBuffer)) return null;
     try {
       await validateAsset(asset, value);
+      await idbPutAssetMeta(asset).catch(() => {});
       return value;
     } catch {
       await idbDeleteAsset(asset).catch(() => {});
@@ -128,17 +142,69 @@ async function idbGetAsset(asset: OcrModelAsset): Promise<ArrayBuffer | null> {
   }
 }
 
+async function idbPutAssetMeta(asset: OcrModelAsset): Promise<void> {
+  const db = await openOcrDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(OCR_DB_META_STORE, "readwrite");
+      const meta: OcrAssetMeta = { bytes: asset.bytes, sha256: asset.sha256, updatedAt: Date.now() };
+      tx.objectStore(OCR_DB_META_STORE).put(meta, asset.id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error("OCR 元数据写入失败"));
+    });
+  } finally {
+    db.close();
+  }
+}
+
 async function idbHasAsset(asset: OcrModelAsset): Promise<boolean> {
   try {
     const db = await openOcrDb();
-    const value = await new Promise<unknown>((resolve, reject) => {
-      const tx = db.transaction(OCR_DB_STORE, "readonly");
-      const request = tx.objectStore(OCR_DB_STORE).get(asset.id);
-      request.onsuccess = () => resolve(request.result ?? null);
-      request.onerror = () => reject(request.error);
-    });
-    db.close();
-    return value instanceof ArrayBuffer && value.byteLength === asset.bytes;
+    try {
+      // Fast path: read tiny ~60-byte metadata entry instead of loading 31-89 MB ONNX buffers.
+      if (db.objectStoreNames.contains(OCR_DB_META_STORE)) {
+        const meta = await new Promise<OcrAssetMeta | null>((resolve, reject) => {
+          const tx = db.transaction(OCR_DB_META_STORE, "readonly");
+          const request = tx.objectStore(OCR_DB_META_STORE).get(asset.id);
+          request.onsuccess = () => resolve((request.result as OcrAssetMeta | undefined) ?? null);
+          request.onerror = () => reject(request.error);
+        });
+        if (meta && meta.bytes === asset.bytes && meta.sha256 === asset.sha256) {
+          return true;
+        }
+      }
+      // One-time migration fallback for legacy v1 entries without a meta record.
+      const existsKey = await new Promise<IDBValidKey | undefined>((resolve, reject) => {
+        const tx = db.transaction(OCR_DB_STORE, "readonly");
+        const request = tx.objectStore(OCR_DB_STORE).getKey(asset.id);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      if (existsKey === undefined) return false;
+      const value = await new Promise<unknown>((resolve, reject) => {
+        const tx = db.transaction(OCR_DB_STORE, "readonly");
+        const request = tx.objectStore(OCR_DB_STORE).get(asset.id);
+        request.onsuccess = () => resolve(request.result ?? null);
+        request.onerror = () => reject(request.error);
+      });
+      if (value instanceof ArrayBuffer && value.byteLength === asset.bytes) {
+        if (db.objectStoreNames.contains(OCR_DB_META_STORE)) {
+          await new Promise<void>((resolve) => {
+            const tx = db.transaction(OCR_DB_META_STORE, "readwrite");
+            const meta: OcrAssetMeta = { bytes: asset.bytes, sha256: asset.sha256, updatedAt: Date.now() };
+            tx.objectStore(OCR_DB_META_STORE).put(meta, asset.id);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+            tx.onabort = () => resolve();
+          });
+        }
+        return true;
+      }
+      return false;
+    } finally {
+      db.close();
+    }
   } catch {
     return false;
   }
@@ -148,8 +214,15 @@ async function idbPutAsset(asset: OcrModelAsset, buffer: ArrayBuffer): Promise<v
   const db = await openOcrDb();
   try {
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(OCR_DB_STORE, "readwrite");
+      const stores = db.objectStoreNames.contains(OCR_DB_META_STORE)
+        ? [OCR_DB_STORE, OCR_DB_META_STORE]
+        : [OCR_DB_STORE];
+      const tx = db.transaction(stores, "readwrite");
       tx.objectStore(OCR_DB_STORE).put(buffer.slice(0), asset.id);
+      if (db.objectStoreNames.contains(OCR_DB_META_STORE)) {
+        const meta: OcrAssetMeta = { bytes: asset.bytes, sha256: asset.sha256, updatedAt: Date.now() };
+        tx.objectStore(OCR_DB_META_STORE).put(meta, asset.id);
+      }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error ?? new Error("OCR 模型数据库写入失败"));
@@ -163,8 +236,14 @@ async function idbDeleteAsset(asset: OcrModelAsset): Promise<void> {
   const db = await openOcrDb();
   try {
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(OCR_DB_STORE, "readwrite");
+      const stores = db.objectStoreNames.contains(OCR_DB_META_STORE)
+        ? [OCR_DB_STORE, OCR_DB_META_STORE]
+        : [OCR_DB_STORE];
+      const tx = db.transaction(stores, "readwrite");
       tx.objectStore(OCR_DB_STORE).delete(asset.id);
+      if (db.objectStoreNames.contains(OCR_DB_META_STORE)) {
+        tx.objectStore(OCR_DB_META_STORE).delete(asset.id);
+      }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });

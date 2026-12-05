@@ -217,12 +217,49 @@ export function needsCapturedSourceLayout(
   return !usesInPlaceControlBilingual(root);
 }
 
-export function validateFixedTextRecord(root: HTMLElement, record: FixedTextRecord): boolean {
+export interface CapturedControlHostLayout {
+  hostDisplay: string;
+  hostFlexDir: string;
+}
+
+export function captureControlHostLayout(
+  root: HTMLElement,
+  record: FixedTextRecord,
+  mode: "translation" | "bilingual",
+  styleCache?: Map<Element, CSSStyleDeclaration | null>,
+): CapturedControlHostLayout | undefined {
+  if (mode !== "bilingual" || !usesInPlaceControlBilingual(root)) return undefined;
+  if (record.edits.every(edit => edit.translated.trim() === edit.source.trim())) return undefined;
+  const parent = record.edits[0]?.node.parentElement;
+  const host = parent && record.edits.every(edit => parent.contains(edit.node)) ? parent : root;
+  let hostStyle: CSSStyleDeclaration | null | undefined;
+  if (styleCache?.has(host)) {
+    hostStyle = styleCache.get(host);
+  } else {
+    hostStyle = root.ownerDocument.defaultView?.getComputedStyle(host) ?? null;
+    styleCache?.set(host, hostStyle);
+  }
+  return {
+    hostDisplay: hostStyle?.display ?? "",
+    hostFlexDir: hostStyle?.flexDirection ?? "",
+  };
+}
+
+export function validateFixedTextRecord(
+  root: HTMLElement,
+  record: FixedTextRecord,
+  styleCache?: Map<Element, CSSStyleDeclaration | null>,
+  allowedCache?: Map<Element, boolean>,
+): boolean {
   if (!fixedTextRecordUnchanged(record)) return false;
   if (record.edits.some(edit => isTranslationDisabled(edit.node.parentElement))) return false;
   const spacing = spacingAuthority.get(record);
-  if (spacing && (spacing.nodes.some(node => !cjkSpacingContextUnchanged(node))
-    || spacing.boundaries.some(([left, right]) => !cjkSpacingBoundaryUnchanged(left, right, root)))) return false;
+  if (spacing) {
+    const localStyles = styleCache ?? new Map<Element, CSSStyleDeclaration | null>();
+    const localAllowed = allowedCache ?? new Map<Element, boolean>();
+    if (spacing.nodes.some(node => !cjkSpacingContextUnchanged(node, localStyles, localAllowed))
+      || spacing.boundaries.some(([left, right]) => !cjkSpacingBoundaryUnchanged(left, right, root, localStyles))) return false;
+  }
   if (record.edits.some(edit => edit.writePolicy === "collapsible-whitespace"
     && !canCollapseProseWhitespace(edit.node) || edit.writePolicy === "frozen-prose-gap"
     && !canWriteFrozenProseGap(edit.node, edit.source))) return false;
@@ -240,6 +277,7 @@ export function applyFixedTextRecord(
   bilingualOrder: "source-top" | "translation-top" = "source-top",
   capturedLayout?: CapturedSourceLayout,
   prevalidated?: boolean,
+  capturedControlHost?: CapturedControlHostLayout,
 ): boolean {
   const valid = prevalidated !== undefined ? prevalidated : validateFixedTextRecord(root, record);
   clearFixedTextRecord(record);
@@ -265,9 +303,9 @@ export function applyFixedTextRecord(
     node.textContent = record.edits.map(edit => edit.translated.trim()).filter(Boolean).join(" ");
     const parent = record.edits[0]?.node.parentElement;
     const host = parent && record.edits.every(edit => parent.contains(edit.node)) ? parent : root;
-    const hostStyle = root.ownerDocument.defaultView?.getComputedStyle(host);
-    const hostDisplay = hostStyle?.display ?? "";
-    const hostFlexDir = hostStyle?.flexDirection ?? "";
+    const hostStyle = capturedControlHost ? null : root.ownerDocument.defaultView?.getComputedStyle(host);
+    const hostDisplay = capturedControlHost ? capturedControlHost.hostDisplay : (hostStyle?.display ?? "");
+    const hostFlexDir = capturedControlHost ? capturedControlHost.hostFlexDir : (hostStyle?.flexDirection ?? "");
     const isRowFlexHost = (hostDisplay === "flex" || hostDisplay === "inline-flex") && !hostFlexDir.startsWith("column");
     if (root.tagName === "A" && hostDisplay === "inline") {
       node.style.setProperty("display", "inline", "important");

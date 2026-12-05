@@ -2,16 +2,28 @@
 
 import { DEFAULT_BILINGUAL_STYLE, type BilingualStyleSettings } from "../shared/settings";
 
+const BILINGUAL_LIGHT_DARK_COLORS: Record<string, string> = {
+  "#2563eb": "light-dark(#2563eb, #7ab3ff)",
+  "#b45309": "light-dark(#b45309, #f5b864)",
+  "#0f766e": "light-dark(#0f766e, #4fd1c5)",
+  "#6b7280": "light-dark(#6b7280, #b8c0cc)",
+};
+
+function resolveBilingualColor(color: string): string {
+  return BILINGUAL_LIGHT_DARK_COLORS[color.toLowerCase()] ?? color;
+}
+
 export function buildBilingualRulesCss(
   style: BilingualStyleSettings = DEFAULT_BILINGUAL_STYLE,
   rootSelector: ":root" | ":host" = ":root",
 ): string {
   const scale = (style.fontScale / 100).toFixed(2);
-  const colorVar = style.translationColor !== "inherit"
-    ? `--pagelingo-bilingual-color: ${style.translationColor};`
+  const resolvedColor = style.translationColor !== "inherit" ? resolveBilingualColor(style.translationColor) : "";
+  const colorVar = resolvedColor
+    ? `--pagelingo-bilingual-color: ${resolvedColor};`
     : "";
 
-  const colorRule = style.translationColor !== "inherit"
+  const colorRule = resolvedColor
     ? `
       .flt-translation:not([data-flt-display-mode="translation"]) {
         color: var(--pagelingo-bilingual-color) !important;

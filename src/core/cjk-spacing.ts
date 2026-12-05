@@ -8,10 +8,25 @@ const closes = /^[，。；：！？、）》」』】”]/u;
 const opens = /[（《「『【“]$/u;
 const latinEnd = /[A-Za-z][A-Za-z0-9._+-]*(?: +[0-9]+)?$/u;
 
+function cachedComputedStyle(
+  element: Element,
+  styleCache?: Map<Element, CSSStyleDeclaration | null>,
+): CSSStyleDeclaration | null {
+  if (styleCache?.has(element)) return styleCache.get(element) ?? null;
+  const style = element.ownerDocument.defaultView?.getComputedStyle(element) ?? null;
+  styleCache?.set(element, style);
+  return style;
+}
+
 /** Empty atoms and line/block boundaries may carry layout without Text nodes. */
-export function cjkSpacingBoundaryUnchanged(left: Text, right: Text, root: HTMLElement): boolean {
+export function cjkSpacingBoundaryUnchanged(
+  left: Text,
+  right: Text,
+  root: HTMLElement,
+  styleCache?: Map<Element, CSSStyleDeclaration | null>,
+): boolean {
   const inline = (element: Element) => ["inline", "contents"].includes(
-    element.ownerDocument.defaultView?.getComputedStyle(element).display || "inline");
+    cachedComputedStyle(element, styleCache)?.display || "inline");
   let cursor: Node = left;
   while (!cursor.nextSibling) {
     const parent = cursor.parentElement;
@@ -27,14 +42,23 @@ export function cjkSpacingBoundaryUnchanged(left: Text, right: Text, root: HTMLE
   return true;
 }
 
-export function cjkSpacingContextUnchanged(node: Text): boolean {
+export function cjkSpacingContextUnchanged(
+  node: Text,
+  styleCache?: Map<Element, CSSStyleDeclaration | null>,
+  allowedCache?: Map<Element, boolean>,
+): boolean {
   if (!canCollapseProseWhitespace(node)) return false;
-  for (let element = node.parentElement; element; element = element.parentElement) {
-    const style = element.ownerDocument.defaultView?.getComputedStyle(element);
-    if (!style || !["normal", "nowrap"].includes(style.whiteSpace || "normal")
-      || style.whiteSpaceCollapse && style.whiteSpaceCollapse !== "collapse") return false;
-  }
-  return true;
+  const check = (element: Element | null): boolean => {
+    if (!element) return true;
+    if (allowedCache?.has(element)) return allowedCache.get(element)!;
+    const style = cachedComputedStyle(element, styleCache);
+    const allowed = Boolean(style && ["normal", "nowrap"].includes(style.whiteSpace || "normal")
+      && (!style.whiteSpaceCollapse || style.whiteSpaceCollapse === "collapse")
+      && check(element.parentElement));
+    allowedCache?.set(element, allowed);
+    return allowed;
+  };
+  return check(node.parentElement);
 }
 
 /** Adjust whitespace only in validated, original prose Text slots.
@@ -43,11 +67,12 @@ export function cjkSpacingContextUnchanged(node: Text): boolean {
 export function normalizeCjkSpacing(root: HTMLElement, edits: ProseEdit[], language: string): readonly (readonly [Text, Text])[] {
   const boundaries: [Text, Text][] = [];
   if (!/^zh(?:-|$)/iu.test(language) || !edits.some(e => han.test(e.translated))) return boundaries;
+  const styleCache = new Map<Element, CSSStyleDeclaration | null>();
   const css = new Map<Element, boolean>();
   const allowsSpacing = (element: Element | null): boolean => {
     if (!element) return true;
     if (css.has(element)) return css.get(element)!;
-    const style = element.ownerDocument.defaultView?.getComputedStyle(element);
+    const style = cachedComputedStyle(element, styleCache);
     const allowed = Boolean(style && ["normal", "nowrap"].includes(style.whiteSpace || "normal")
       && (!style.whiteSpaceCollapse || style.whiteSpaceCollapse === "collapse")
       && allowsSpacing(element.parentElement));
@@ -66,7 +91,7 @@ export function normalizeCjkSpacing(root: HTMLElement, edits: ProseEdit[], langu
   while ((node = walker.nextNode())) nodes.push(node as Text);
   for (let i = 1; i < nodes.length; i++) {
     const left = eligible.get(nodes[i - 1]!), right = eligible.get(nodes[i]!);
-    if (!left || !right || !cjkSpacingBoundaryUnchanged(left.node, right.node, root)) continue;
+    if (!left || !right || !cjkSpacingBoundaryUnchanged(left.node, right.node, root, styleCache)) continue;
     const beforeLeft = left.translated, beforeRight = right.translated;
     const a = rightTrim(left.translated), b = leftTrim(right.translated);
     const last = [...a].at(-1) ?? "", first = [...b][0] ?? "";

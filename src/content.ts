@@ -27,11 +27,6 @@ selectionTranslator.attach();
 var imageOverlays = new Map();
 var imageRequests = new Map();
 var imageOverlayCleanups = new WeakMap();
-var lastContextMenuTarget = null;
-document.addEventListener("contextmenu", (event) => {
-    const target = event.composedPath?.()[0] ?? event.target;
-    lastContextMenuTarget = target instanceof Node ? target : null;
-}, true);
 function ensureStyle(bilingualStyle = undefined) {
     let style = document.getElementById("flt-style");
     const isNew = !style;
@@ -132,10 +127,14 @@ async function resolveSourceLanguage(sourceLanguage, targetLanguage = null, manu
     if (detected) return detected;
     throw new Error("无法可靠识别当前页面语言，请手动选择原文语言");
 }
-async function canTranslate(sourceLanguage, targetLanguage) {
+async function assertCanTranslate(sourceLanguage, targetLanguage, fallbackMessage) {
     const response = await sendRuntimeMessage({ type: "can-translate", sourceLanguage, targetLanguage });
     if (response?.ok === false && typeof response.error === "string") throw new Error(response.error);
-    return response?.ok === true && response.supported === true;
+    if (response?.ok === true && response.supported === true) return;
+    if (response?.reason === "external-consent-required") {
+        throw new Error("外部翻译引擎尚未授权数据权限，请在设置页授权后再试");
+    }
+    throw new Error(fallbackMessage);
 }
 async function translationRouteReady(sourceLanguage, targetLanguage) {
     const response = await sendRuntimeMessage({
@@ -237,9 +236,11 @@ async function translatePage(sourceLanguage, targetLanguage, expectedAutoGenerat
     if (stale()) return 0;
     if (resolvedSource === normalizedTarget)
         return 0;
-    if (!await canTranslate(resolvedSource, normalizedTarget)) {
-        throw new Error(`当前本地模型不支持 ${languageLabel(resolvedSource)} → ${languageLabel(normalizedTarget)}`);
-    }
+    await assertCanTranslate(
+        resolvedSource,
+        normalizedTarget,
+        `当前本地模型不支持 ${languageLabel(resolvedSource)} → ${languageLabel(normalizedTarget)}`,
+    );
     if (stale()) return 0;
     ensureStyle(settings.bilingualStyle);
     stopRelativeTimeLocalization();
@@ -282,10 +283,17 @@ async function translatePage(sourceLanguage, targetLanguage, expectedAutoGenerat
         displayMode: settings.displayMode,
         bilingualStyle: settings.bilingualStyle,
         shouldTranslateRoot,
-        terminology: parseTerminology(settings.glossaryCollections, resolvedSource, normalizedTarget, settings.builtinGlossaryEnabled),
+        terminology: parseTerminology(
+            settings.glossaryCollections,
+            resolvedSource,
+            normalizedTarget,
+            settings.builtinGlossaryEnabled,
+            settings.enabledBuiltinDomains,
+        ),
         bypassCache,
     });
     translator = pageTranslator;
+    syncRouteWatchInterval();
     let count = 0;
     try {
         count = await pageTranslator.translateAll(document.body, true);
@@ -764,12 +772,20 @@ async function translateOcrRegions(regions) {
         throw new Error("无法识别图片文字语言");
     if (sourceLanguage === targetLanguage)
         return regions.map((region) => ({ ...region }));
-    if (!await canTranslate(sourceLanguage, targetLanguage)) {
-        throw new Error(`当前翻译引擎不支持 ${languageLabel(sourceLanguage)} → ${languageLabel(targetLanguage)}`);
-    }
+    await assertCanTranslate(
+        sourceLanguage,
+        targetLanguage,
+        `当前翻译引擎不支持 ${languageLabel(sourceLanguage)} → ${languageLabel(targetLanguage)}`,
+    );
     const provider = new RuntimeMessageProvider();
     await provider.concurrentSegments();
-    const terminology = parseTerminology(settings.glossaryCollections, sourceLanguage, targetLanguage, settings.builtinGlossaryEnabled);
+    const terminology = parseTerminology(
+        settings.glossaryCollections,
+        sourceLanguage,
+        targetLanguage,
+        settings.builtinGlossaryEnabled,
+        settings.enabledBuiltinDomains,
+    );
     return Promise.all(regions.map(async (region) => {
         // Timestamps, read receipts, counters and tiny status labels are interface
         // metadata, not message content. Keep them pixel-identical.
@@ -853,22 +869,71 @@ async function toggleImageTranslation(srcUrl) {
     await translateImage(srcUrl);
     return imageOverlays.has(image);
 }
+let pageToastTimer = null;
+function showPageToast(message, isError = false) {
+    if (!document.body || !message) return;
+    let toast = document.getElementById("pagelingo-page-toast");
+    if (!toast) {
+        toast = document.createElement("div");
+        toast.id = "pagelingo-page-toast";
+        toast.dataset.fltGenerated = "toast";
+        toast.setAttribute("role", "status");
+        toast.style.cssText = [
+            "all:initial!important",
+            "position:fixed!important",
+            "left:50%!important",
+            "bottom:24px!important",
+            "transform:translateX(-50%)!important",
+            "z-index:2147483647!important",
+            "padding:9px 16px!important",
+            "border-radius:10px!important",
+            "font-family:system-ui,-apple-system,'Segoe UI',sans-serif!important",
+            "font-size:13px!important",
+            "line-height:1.45!important",
+            "box-shadow:0 10px 28px rgba(0,0,0,.24)!important",
+            "pointer-events:none!important",
+            "max-width:min(420px,calc(100vw - 32px))!important",
+            "text-align:center!important",
+        ].join(";");
+        document.body.append(toast);
+    }
+    toast.style.setProperty("background", isError ? "#991b1b" : "#201e1c", "important");
+    toast.style.setProperty("color", "#fff", "important");
+    toast.textContent = message;
+    if (pageToastTimer) clearTimeout(pageToastTimer);
+    pageToastTimer = setTimeout(() => {
+        toast?.remove();
+        pageToastTimer = null;
+    }, isError ? 3600 : 1800);
+}
+function restoreCurrentPage() {
+    translator?.restore();
+    translator = null;
+    selectionTranslator.closePopover();
+    for (const el of Array.from(document.querySelectorAll('[data-pagelingo-selection-inline="true"]'))) el.remove();
+    activeTranslationIsAutomatic = false;
+    activeTranslationSourceLanguage = null;
+    activeTranslationTargetLanguage = null;
+    activeAutomaticSettingsSignature = null;
+    stopRelativeTimeLocalization();
+    restoreNavigationLayout();
+    document.getElementById("flt-style")?.remove();
+    syncRouteWatchInterval();
+}
 async function togglePageTranslation() {
     if (translator) {
-        translator.restore();
-        translator = null;
-        activeTranslationIsAutomatic = false;
-        activeTranslationSourceLanguage = null;
-        activeTranslationTargetLanguage = null;
-        activeAutomaticSettingsSignature = null;
-        stopRelativeTimeLocalization();
-        restoreNavigationLayout();
-        document.getElementById("flt-style")?.remove();
+        restoreCurrentPage();
         return { translated: false, count: 0 };
     }
     const settings = await loadSettings();
-    const count = await translatePage("auto", settings.targetLanguage, null, true);
-    return { translated: true, count };
+    try {
+        const count = await translatePage("auto", settings.targetLanguage, null, true);
+        return { translated: true, count };
+    } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        showPageToast(msg, true);
+        throw error;
+    }
 }
 let imageOverlayPositionFrame = null;
 function refreshImageOverlayPositions() {
@@ -925,12 +990,10 @@ browser.runtime.onMessage.addListener(async (message) => {
     }
     if (message.type === "get-context-menu-state") {
         const image = typeof message.srcUrl === "string" ? findImage(message.srcUrl) : null;
-        const segmentRoot = translator ? translator.findTranslatedRootForNode(lastContextMenuTarget) : null;
         return {
             ok: true,
             pageTranslated: Boolean(translator),
             imageTranslated: Boolean(image && imageOverlays.has(image)),
-            canRetranslateSegment: Boolean(segmentRoot),
         };
     }
     if (message.type === "translate-selection") {
@@ -938,18 +1001,6 @@ browser.runtime.onMessage.addListener(async (message) => {
             const selectionText = typeof message.selectionText === "string" ? message.selectionText : undefined;
             void selectionTranslator.translateSelection(selectionText);
             return { ok: true };
-        }
-        catch (error) {
-            return { ok: false, error: error instanceof Error ? error.message : String(error) };
-        }
-    }
-    if (message.type === "retranslate-segment") {
-        try {
-            if (!translator) throw new Error("当前页面尚未翻译");
-            const segmentRoot = translator.findTranslatedRootForNode(lastContextMenuTarget);
-            if (!segmentRoot) throw new Error("当前位置没有可重新翻译的段落");
-            const translated = await translator.retranslateRoot(segmentRoot, { bypassCache: true });
-            return { ok: true, translated };
         }
         catch (error) {
             return { ok: false, error: error instanceof Error ? error.message : String(error) };
@@ -968,7 +1019,7 @@ browser.runtime.onMessage.addListener(async (message) => {
         return { ok: true };
     if (message.type === "get-dom-translation-telemetry") {
         try {
-            if (!document.body) throw new Error("Document body is not ready");
+            if (!document.body) throw new Error("页面主体尚未就绪");
             return { ok: true, telemetry: collectTranslationTelemetry(document.body) };
         }
         catch (error) {
@@ -1005,17 +1056,7 @@ browser.runtime.onMessage.addListener(async (message) => {
         }
     }
     if (message.type === "restore-page") {
-        translator?.restore();
-        translator = null;
-        selectionTranslator.closePopover();
-        for (const el of Array.from(document.querySelectorAll('[data-pagelingo-selection-inline="true"]'))) el.remove();
-        activeTranslationIsAutomatic = false;
-        activeTranslationSourceLanguage = null;
-        activeTranslationTargetLanguage = null;
-        activeAutomaticSettingsSignature = null;
-        stopRelativeTimeLocalization();
-        restoreNavigationLayout();
-        document.getElementById("flt-style")?.remove();
+        restoreCurrentPage();
         return { ok: true };
     }
     return undefined;
@@ -1056,13 +1097,41 @@ const AUTO_TRANSLATION_INVALIDATING_SETTINGS = new Set([
     "neverTranslateLanguages",
     "alwaysTranslateLanguages",
     "builtinGlossaryEnabled",
+    "enabledBuiltinDomains",
     "glossaryCollections",
 ]);
+let autoTranslateArmedForPage = false;
+let routeWatchTimer = null;
+function syncRouteWatchInterval() {
+    if (window.top !== window) return;
+    const shouldWatch = Boolean(translator || autoTranslateArmedForPage);
+    if (shouldWatch && routeWatchTimer === null) {
+        routeWatchTimer = setInterval(() => {
+            if (document.hidden) return;
+            noticePossibleRouteChange();
+        }, 400);
+    } else if (!shouldWatch && routeWatchTimer !== null) {
+        clearInterval(routeWatchTimer);
+        routeWatchTimer = null;
+    }
+}
+function isAutoTranslateArmed(settings) {
+    if (isSiteListed(location.hostname, settings.neverTranslateSites)) return false;
+    return Boolean(
+        settings.autoTranslateEnabled ||
+        isSiteListed(location.hostname, settings.alwaysTranslateSites) ||
+        settings.alwaysTranslateLanguages.length > 0
+    );
+}
 browser.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "local")
         return;
     if (!Object.keys(changes).some((key) => AUTO_TRANSLATION_INVALIDATING_SETTINGS.has(key)))
         return;
+    void loadSettings().then((settings) => {
+        autoTranslateArmedForPage = isAutoTranslateArmed(settings);
+        syncRouteWatchInterval();
+    }).catch(() => {});
     if (!automaticTranslationLifecyclePending(
         activeTranslationIsAutomatic,
         autoTranslateInFlightGeneration,
@@ -1113,8 +1182,10 @@ async function runAutoTranslate(generation) {
         return;
     const settings = await loadSettings();
     if (generation !== autoTranslateGeneration) return;
-    if (isSiteListed(location.hostname, settings.neverTranslateSites))
-        return;
+    const armed = isAutoTranslateArmed(settings);
+    autoTranslateArmedForPage = armed;
+    syncRouteWatchInterval();
+    if (!armed) return;
     const targetLanguage = normalizeDetectedLanguage(settings.targetLanguage) ?? settings.targetLanguage;
     const alwaysSite = isSiteListed(location.hostname, settings.alwaysTranslateSites);
     const resolved = await resolveAutomaticSourceLanguage(targetLanguage);
@@ -1190,6 +1261,7 @@ function softResetForRoute() {
     stopRelativeTimeLocalization();
     restoreNavigationLayout();
     document.getElementById("flt-style")?.remove();
+    syncRouteWatchInterval();
 }
 function preserveTranslationAcrossRoute() {
     return Boolean(
@@ -1234,7 +1306,7 @@ async function rescanAfterRouteChange(generation) {
         const manual = translator && !activeTranslationIsAutomatic;
         if (!manual && isSiteListed(location.hostname, settings.neverTranslateSites)) return;
         const alwaysSite = isSiteListed(location.hostname, settings.alwaysTranslateSites);
-        if (!manual && !alwaysSite && !settings.autoTranslateEnabled) return;
+        if (!manual && !alwaysSite && !settings.autoTranslateEnabled && settings.alwaysTranslateLanguages.length === 0) return;
         if (!translator) {
             await maybeAutoTranslate(autoTranslateGeneration);
             return;
@@ -1267,6 +1339,7 @@ async function rescanAfterRouteChange(generation) {
     }
 }
 function scheduleRouteResetAndRescan() {
+    if (!translator && !autoTranslateArmedForPage) return;
     routeRescanGeneration += 1;
     autoTranslateGeneration += 1;
     const generation = routeRescanGeneration;
@@ -1280,9 +1353,8 @@ function scheduleRouteResetAndRescan() {
     if (!preserveTranslationAcrossRoute()) {
         softResetForRoute();
     }
-    // One early rebuild plus later settlement passes. The translator observer remains active
-    // between passes, so async route content is handled both reactively and deterministically.
-    routeRescanTimers = [100, 360, 900, 1800, 3200].map((delay) => setTimeout(() => {
+    // Early rebuild plus two settlement passes; MutationObserver covers incremental updates between passes.
+    routeRescanTimers = [120, 650, 1800].map((delay) => setTimeout(() => {
         void rescanAfterRouteChange(generation);
     }, delay));
 }
@@ -1299,6 +1371,7 @@ if (window.top === window) {
         if (!document.hidden) noticePossibleRouteChange();
     }, { passive: true });
     document.addEventListener("click", (event) => {
+        if (!translator && !autoTranslateArmedForPage) return;
         const target = event.target instanceof Element ? event.target.closest("a[href]") : null;
         if (!(target instanceof HTMLAnchorElement)) return;
         try {
@@ -1309,10 +1382,6 @@ if (window.top === window) {
             }
         } catch {}
     }, true);
-    setInterval(() => {
-        if (document.hidden) return;
-        noticePossibleRouteChange();
-    }, 400);
 }
 void maybeAutoTranslate(autoTranslateGeneration);
 initializeVideoSubtitles();

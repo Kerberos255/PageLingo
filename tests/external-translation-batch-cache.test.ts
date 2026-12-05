@@ -56,7 +56,7 @@ afterEach(() => {
 
 describe("built-in free Microsoft (Edge) and Google Translate engines", () => {
   it("loads and switches built-in free engines and falls back gracefully from removed legacy engine IDs", async () => {
-    const store: Record<string, unknown> = { activeTranslationEngineId: "pagelingo-mt", translationEngines: [] };
+    const store: Record<string, unknown> = { activeTranslationEngineId: "removed-engine", translationEngines: [] };
     vi.stubGlobal("browser", {
       storage: {
         local: {
@@ -66,7 +66,7 @@ describe("built-in free Microsoft (Edge) and Google Translate engines", () => {
       },
     });
 
-    // Legacy pagelingo-mt falls back cleanly to Firefox local engine
+    // Unknown or removed engine IDs fall back cleanly to Firefox local engine
     expect((await loadTranslationEngineState()).activeEngineId).toBe(LOCAL_TRANSLATION_ENGINE_ID);
 
     // Switching to built-in free Microsoft and Google works without user-configured entries

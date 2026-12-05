@@ -3,12 +3,13 @@ import { isElementEffectivelyHidden, isNestedOwnerBoundary, isEligibleTextNode, 
 import type { SourceTextSlot } from "./fixed-text-render";
 import { classifyProsePunctuation } from "./prose-punctuation";
 import { normalizeGlossaryEntry } from "../shared/settings";
+import { BUILTIN_DOMAIN_GLOSSARY_MAP } from "../shared/glossary-domains";
 import { parseHtmlDocument } from "../shared/html-parser";
 
 export interface LinkStyleSnapshot { color:string; textDecorationLine:string; textDecorationStyle:string; textDecorationColor:string; textDecorationThickness:string; textUnderlineOffset:string }
 export interface LinkSnapshot { href:string|null; target:string|null; rel:string|null; title:string|null; className:string; sourceElement:HTMLAnchorElement; sourceText:string; linkStyle:LinkStyleSnapshot|null }
 export interface OpaqueSnapshot { tagName:string; text:string }
-export interface TerminologyEntry { source:string; target:string; mode:"protect"|"replace"; caseSensitive?:boolean; origin?:"builtin"|"user"; aliases?:string[] }
+export interface TerminologyEntry { source:string; target:string; mode:"protect"|"replace"; caseSensitive?:boolean; origin?:"builtin"|"domain"|"user"; aliases?:string[] }
 export type SerializedSourcePart =
     | {kind:"text"; node:Text; source:string; slotId:number|null; editableContext:boolean}
     | {kind:"opaque"; node:HTMLElement; source:string; opaqueIndex:number}
@@ -310,10 +311,36 @@ function builtInTerminology(sourceLanguage, targetLanguage) {
     }
     return entries;
 }
-export function parseTerminology(collections, sourceLanguage = "en", targetLanguage = "zh-Hans", builtinEnabled = true) {
+function builtInDomainTerminology(enabledDomainIds, targetLanguage) {
+    if (!Array.isArray(enabledDomainIds) || !enabledDomainIds.length) return [];
+    const applyZhPairs = targetLanguage === "zh-Hans";
+    const entries = [];
+    for (const id of enabledDomainIds) {
+        if (typeof id !== "string") continue;
+        const domain = BUILTIN_DOMAIN_GLOSSARY_MAP.get(id.trim());
+        if (!domain) continue;
+        for (const source of domain.protect) {
+            if (typeof source === "string" && source.trim()) {
+                entries.push({ source, target: source, mode: "protect", caseSensitive: true, origin: "domain", aliases: [] });
+            }
+        }
+        if (applyZhPairs) {
+            for (const pair of domain.zhPairs) {
+                if (!Array.isArray(pair) || typeof pair[0] !== "string" || typeof pair[1] !== "string") continue;
+                entries.push({ source: pair[0], target: pair[1], mode: "replace", caseSensitive: false, origin: "domain", aliases: [] });
+            }
+        }
+    }
+    return entries;
+}
+export function parseTerminology(collections, sourceLanguage = "en", targetLanguage = "zh-Hans", builtinEnabled = true, enabledDomainIds: readonly string[] = []) {
     const map = new Map();
     if (builtinEnabled) {
         for (const entry of builtInTerminology(sourceLanguage, targetLanguage)) map.set(entry.source.toLocaleLowerCase(), entry);
+    }
+    for (const entry of builtInDomainTerminology(enabledDomainIds, targetLanguage)) {
+        const key = entry.source.toLocaleLowerCase();
+        if (!map.has(key)) map.set(key, entry);
     }
     for (const collection of Array.isArray(collections) ? collections : []) {
         if (!collection || collection.enabled === false || !Array.isArray(collection.entries)) continue;
@@ -330,6 +357,50 @@ export function parseTerminology(collections, sourceLanguage = "en", targetLangu
         }
     }
     return Array.from(map.values()).sort((a, b) => b.source.length - a.source.length);
+}
+function escapeRegexTerm(value) {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function buildQuickRegex(items) {
+    if (!items.length) return null;
+    const unique = Array.from(new Set(items.map((item) => item.source).filter(Boolean))).sort((a, b) => b.length - a.length);
+    if (!unique.length) return null;
+    return new RegExp(unique.map(escapeRegexTerm).join("|"), "i");
+}
+const compiledMatcherCache = new WeakMap();
+function getCompiledTerminology(entries) {
+    if (!Array.isArray(entries) || entries.length === 0) return null;
+    let cached = compiledMatcherCache.get(entries);
+    if (cached) return cached;
+    const prepared = [];
+    const protectEntries = [];
+    const replaceEntries = [];
+    for (const entry of entries) {
+        if (!entry || typeof entry.source !== "string" || !entry.source) continue;
+        const item = { entry, source: entry.source, lower: entry.source.toLocaleLowerCase(), caseSensitive: entry.caseSensitive === true };
+        prepared.push(item);
+        if (entry.mode === "protect") protectEntries.push(item);
+        else if (entry.mode === "replace") replaceEntries.push(item);
+    }
+    cached = {
+        prepared,
+        protectEntries,
+        replaceEntries,
+        allQuickTest: buildQuickRegex(prepared),
+        protectQuickTest: buildQuickRegex(protectEntries),
+        replaceQuickTest: buildQuickRegex(replaceEntries),
+    };
+    compiledMatcherCache.set(entries, cached);
+    return cached;
+}
+function decodeBasicHtmlEntitiesForTest(html) {
+    if (!html.includes("&")) return html;
+    return html
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;|&apos;/g, "'");
 }
 function termBoundaryOkay(text, start, end, source) {
     if (!/^[A-Za-z0-9_.-]+$/.test(source)) return true;
@@ -351,20 +422,36 @@ export function termOccurrenceCount(text, source, caseSensitive = false) {
     return count;
 }
 export function terminologyForText(entries, text) {
-    return (entries ?? [])
-        .filter((entry) => termOccurrenceCount(text, entry.source, entry.caseSensitive === true) > 0)
-        .map((entry) => ({ source: entry.source, target: entry.target, mode: entry.mode }));
+    const compiled = getCompiledTerminology(entries);
+    if (!compiled?.allQuickTest) return [];
+    const raw = String(text || "");
+    if (!raw || !compiled.allQuickTest.test(raw)) return [];
+    const lowerRaw = raw.toLocaleLowerCase();
+    const matched = [];
+    for (const item of compiled.prepared) {
+        if (item.caseSensitive ? !raw.includes(item.source) : !lowerRaw.includes(item.lower)) continue;
+        if (termOccurrenceCount(raw, item.source, item.caseSensitive) > 0) {
+            matched.push({ source: item.entry.source, target: item.entry.target, mode: item.entry.mode });
+        }
+    }
+    return matched;
 }
 export function protectTerminologyHtml(doc, html, entries) {
-    const protectedEntries = (entries ?? []).filter((entry) => entry.mode === "protect");
-    if (!protectedEntries.length) return { html, replacements: [] };
+    const compiled = getCompiledTerminology(entries);
+    if (!compiled?.protectQuickTest) return { html, replacements: [] };
+    if (!compiled.protectQuickTest.test(decodeBasicHtmlEntitiesForTest(html))) {
+        return { html, replacements: [] };
+    }
     const content = parseHtmlFragment(doc, html);
-    const replacements = protectTerminologyInFragment(content, protectedEntries);
+    const replacements = protectTerminologyInFragment(content, entries);
+    if (!replacements.length) return { html, replacements };
     const holder = doc.createElement("div");
     holder.append(content.cloneNode(true));
     return { html: holder.innerHTML, replacements };
 }
-export function protectTerminologyInFragment(content, protectedEntries) {
+export function protectTerminologyInFragment(content, entries) {
+    const compiled = getCompiledTerminology(entries);
+    if (!compiled?.protectQuickTest) return [];
     const doc = content.ownerDocument;
     const replacements = [];
     const walker = doc.createTreeWalker(content, NodeFilter.SHOW_TEXT);
@@ -379,16 +466,25 @@ export function protectTerminologyInFragment(content, protectedEntries) {
     }
     for (const textNode of nodes) {
         const raw = textNode.data;
+        if (!raw || !compiled.protectQuickTest.test(raw)) continue;
+        const lowerRaw = raw.toLocaleLowerCase();
+        const activeItems = [];
+        for (const item of compiled.protectEntries) {
+            if (item.caseSensitive ? raw.includes(item.source) : lowerRaw.includes(item.lower)) {
+                activeItems.push(item);
+            }
+        }
+        if (!activeItems.length) continue;
         const hits = [];
         let cursor = 0;
         while (cursor < raw.length) {
             let found = null;
-            for (const entry of protectedEntries) {
-                const haystack = entry.caseSensitive === true ? raw : raw.toLocaleLowerCase();
-                const needle = entry.caseSensitive === true ? entry.source : entry.source.toLocaleLowerCase();
+            for (const item of activeItems) {
+                const haystack = item.caseSensitive ? raw : lowerRaw;
+                const needle = item.caseSensitive ? item.source : item.lower;
                 const at = haystack.indexOf(needle, cursor);
-                if (at < 0 || !termBoundaryOkay(raw, at, at + needle.length, entry.source)) continue;
-                if (!found || at < found.at || (at === found.at && needle.length > found.length)) found = { at, length: needle.length, entry };
+                if (at < 0 || !termBoundaryOkay(raw, at, at + needle.length, item.source)) continue;
+                if (!found || at < found.at || (at === found.at && needle.length > found.length)) found = { at, length: needle.length, entry: item.entry };
             }
             if (!found) break;
             hits.push(found);
@@ -525,7 +621,16 @@ function replaceTextAlias(value, alias, target, limit) {
     return { value: output + value.slice(cursor), count: used };
 }
 export function applyTerminologyCorrectionsHtml(doc, html, sourceText, entries, dynamicAliases = new Map()) {
-    const active = (entries ?? []).filter((entry) => entry.mode === "replace" && termOccurrenceCount(sourceText, entry.source, entry.caseSensitive === true) > 0);
+    const compiled = getCompiledTerminology(entries);
+    if (!compiled?.replaceQuickTest) return html;
+    const rawSource = String(sourceText || "");
+    if (!rawSource || !compiled.replaceQuickTest.test(rawSource)) return html;
+    const lowerSource = rawSource.toLocaleLowerCase();
+    const active = [];
+    for (const item of compiled.replaceEntries) {
+        if (item.caseSensitive ? !rawSource.includes(item.source) : !lowerSource.includes(item.lower)) continue;
+        if (termOccurrenceCount(rawSource, item.source, item.caseSensitive) > 0) active.push(item.entry);
+    }
     if (!active.length) return html;
     const content = parseHtmlFragment(doc, html);
     for (const entry of active) {

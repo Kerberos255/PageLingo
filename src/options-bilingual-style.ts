@@ -12,12 +12,21 @@ import {
   type DisplayMode,
 } from "./shared/settings";
 
+import { showOptionsToast } from "./options-toast";
+
 const BILINGUAL_COLOR_LABELS: Record<string, string> = {
   inherit: "跟随页面",
   "#2563eb": "柔和蓝",
   "#b45309": "暖琥珀",
   "#0f766e": "翡翠绿",
   "#6b7280": "淡灰",
+};
+
+const BILINGUAL_PREVIEW_COLORS: Record<string, string> = {
+  "#2563eb": "light-dark(#2563eb, #7ab3ff)",
+  "#b45309": "light-dark(#b45309, #f5b864)",
+  "#0f766e": "light-dark(#0f766e, #4fd1c5)",
+  "#6b7280": "light-dark(#6b7280, #b8c0cc)",
 };
 
 const orderRadios = Array.from(document.querySelectorAll<HTMLInputElement>('input[name="bilingual-order"]'));
@@ -34,18 +43,13 @@ const previewHint = document.querySelector<HTMLElement>("#bilingual-preview-hint
 const previewArticle = document.querySelector<HTMLElement>("#bilingual-preview-article");
 const previewPairs = Array.from(document.querySelectorAll<HTMLElement>(".bilingual-preview-pair"));
 const previewTranslations = Array.from(document.querySelectorAll<HTMLElement>("[data-preview-translation]"));
-const saveStatus = document.querySelector<HTMLElement>("#save-status");
 
 let currentStyle: BilingualStyleSettings = { ...DEFAULT_BILINGUAL_STYLE };
 let webpageDisplayMode: DisplayMode = "translation";
 let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
 function notify(message: string, timeout = 1600): void {
-  if (!saveStatus) return;
-  saveStatus.textContent = message;
-  window.setTimeout(() => {
-    if (saveStatus.textContent === message) saveStatus.textContent = "";
-  }, timeout);
+  showOptionsToast(message, { timeout });
 }
 
 function renderPreview(): void {
@@ -56,7 +60,10 @@ function renderPreview(): void {
   if (currentStyle.translationColor === "inherit") {
     previewArticle.style.removeProperty("--pl-bi-color");
   } else {
-    previewArticle.style.setProperty("--pl-bi-color", currentStyle.translationColor);
+    previewArticle.style.setProperty(
+      "--pl-bi-color",
+      BILINGUAL_PREVIEW_COLORS[currentStyle.translationColor] ?? currentStyle.translationColor,
+    );
   }
 
   for (const pair of previewPairs) {

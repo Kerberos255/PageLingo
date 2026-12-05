@@ -1,5 +1,6 @@
 import { sendRuntimeMessage } from "./shared/runtime-message";
 import { requestExternalAuthenticationConsent, requestExternalTranslationConsent } from "./shared/data-consent";
+import { showOptionsToast } from "./options-toast";
 import {
   BUILTIN_GOOGLE_ENGINE_ID,
   BUILTIN_MICROSOFT_ENGINE_ID,
@@ -16,7 +17,13 @@ interface EngineView {
   name: string;
   type: ExternalTranslationEngineType;
   enabled: boolean;
+  baseUrl?: string;
   model: string;
+  region?: string;
+  prompt?: string;
+  headersJson?: string;
+  bodyJson?: string;
+  responsePath?: string;
   hasApiKey: boolean;
   disableThinking?: boolean;
 }
@@ -108,6 +115,9 @@ const TYPE_LABELS: Record<ExternalTranslationEngineType, string> = {
 const activeSelect = document.querySelector<HTMLSelectElement>("#active-engine-select");
 const activeConsentButton = document.querySelector<HTMLButtonElement>("#active-engine-consent");
 const engineList = document.querySelector<HTMLElement>("#translation-engine-list");
+const engineFormCard = document.querySelector<HTMLElement>("#engine-form-card");
+const engineFormTitle = document.querySelector<HTMLElement>("#engine-form-title");
+const engineFormSubtitle = document.querySelector<HTMLElement>("#engine-form-subtitle");
 const typeSelect = document.querySelector<HTMLSelectElement>("#engine-type");
 const nameInput = document.querySelector<HTMLInputElement>("#engine-name");
 const baseUrlInput = document.querySelector<HTMLInputElement>("#engine-base-url");
@@ -119,10 +129,10 @@ const promptInput = document.querySelector<HTMLTextAreaElement>("#engine-prompt"
 const headersInput = document.querySelector<HTMLTextAreaElement>("#engine-headers-json");
 const bodyInput = document.querySelector<HTMLTextAreaElement>("#engine-body-json");
 const responsePathInput = document.querySelector<HTMLInputElement>("#engine-response-path");
+const cancelEditButton = document.querySelector<HTMLButtonElement>("#cancel-edit-engine");
 const testButton = document.querySelector<HTMLButtonElement>("#test-translation-engine");
 const addButton = document.querySelector<HTMLButtonElement>("#add-translation-engine");
 const conditionalFields = Array.from(document.querySelectorAll<HTMLElement>("[data-engine-field]"));
-const saveStatus = document.querySelector<HTMLElement>("#save-status");
 const getModelsButton = document.querySelector<HTMLButtonElement>("#get-engine-models");
 const modelPickerDialog = document.querySelector<HTMLDialogElement>("#model-picker-dialog");
 const modelPickerCount = document.querySelector<HTMLElement>("#model-picker-count");
@@ -135,17 +145,15 @@ const closeModelPickerButton = document.querySelector<HTMLButtonElement>("#close
 const selectModelPickerButton = document.querySelector<HTMLButtonElement>("#select-model-picker");
 
 let engineState: EngineUiState = { activeEngineId: LOCAL_TRANSLATION_ENGINE_ID, engines: [] };
+let editingEngineId: string | null = null;
+let editingEngineHasApiKey = false;
 let modelPickerModels: ModelInfo[] = [];
 let selectedPickerModel = "";
 let modelPickerLoading = false;
 let modelPickerError = "";
 
-function notify(message: string, timeout = 2200): void {
-  if (!saveStatus) return;
-  saveStatus.textContent = message;
-  window.setTimeout(() => {
-    if (saveStatus.textContent === message) saveStatus.textContent = "";
-  }, timeout);
+function notify(message: string, timeout = 2200, isError = false): void {
+  showOptionsToast(message, { timeout, tone: isError ? "error" : "info" });
 }
 
 function currentType(): ExternalTranslationEngineType {
@@ -172,6 +180,23 @@ function updateConditionalFields(): void {
   if (getModelsButton) getModelsButton.hidden = !supportsModelDiscovery(type);
 }
 
+function syncEngineFormChrome(): void {
+  const editing = editingEngineId !== null;
+  if (engineFormTitle) engineFormTitle.textContent = editing ? "编辑外部翻译引擎" : "添加外部翻译引擎";
+  if (engineFormSubtitle) {
+    engineFormSubtitle.textContent = editing
+      ? (editingEngineHasApiKey ? "修改参数后点击保存；API Key 留空则保持原有密钥不变。" : "修改参数后点击保存。")
+      : "选择服务后填写连接信息。";
+  }
+  if (apiKeyInput) {
+    apiKeyInput.placeholder = editing && editingEngineHasApiKey ? "留空则保持原有 API Key 不变" : "";
+  }
+  if (cancelEditButton) cancelEditButton.hidden = !editing;
+  if (addButton && !addButton.disabled) {
+    addButton.textContent = editing ? "保存修改" : "添加引擎";
+  }
+}
+
 function applyPreset(): void {
   const preset = PRESETS[currentType()];
   if (nameInput) nameInput.value = preset.name;
@@ -187,17 +212,45 @@ function applyPreset(): void {
   updateConditionalFields();
 }
 
-function collectConfig(): TranslationEngineConfig {
+function exitEditMode(): void {
+  editingEngineId = null;
+  editingEngineHasApiKey = false;
+  applyPreset();
+  syncEngineFormChrome();
+}
+
+function startEditingEngine(engine: EngineView): void {
+  editingEngineId = engine.id;
+  editingEngineHasApiKey = engine.hasApiKey;
+  if (typeSelect) typeSelect.value = engine.type;
+  updateConditionalFields();
+  if (nameInput) nameInput.value = engine.name;
+  if (baseUrlInput) baseUrlInput.value = engine.baseUrl ?? PRESETS[engine.type]?.baseUrl ?? "";
+  if (apiKeyInput) apiKeyInput.value = "";
+  if (modelInput) modelInput.value = engine.model ?? "";
+  if (regionInput) regionInput.value = engine.region ?? "";
+  if (disableThinkingInput) disableThinkingInput.checked = engine.disableThinking !== false;
+  if (promptInput) promptInput.value = engine.prompt ?? "";
+  if (headersInput) headersInput.value = engine.headersJson ?? "";
+  if (bodyInput) bodyInput.value = engine.bodyJson ?? "";
+  if (responsePathInput) responsePathInput.value = engine.responsePath ?? "";
+  syncEngineFormChrome();
+  engineFormCard?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  nameInput?.focus();
+}
+
+function collectConfig(): TranslationEngineConfig & { keepExistingApiKey?: boolean } {
   const name = nameInput?.value.trim() ?? "";
   if (!name) throw new Error("请填写引擎名称");
   const type = currentType();
-  const config: TranslationEngineConfig = {
-    id: `engine-${crypto.randomUUID()}`,
+  const apiKey = apiKeyInput?.value.trim() ?? "";
+  const config: TranslationEngineConfig & { keepExistingApiKey?: boolean } = {
+    id: editingEngineId ?? `engine-${crypto.randomUUID()}`,
     name,
     type,
     enabled: true,
     baseUrl: baseUrlInput?.value.trim() ?? "",
-    apiKey: apiKeyInput?.value.trim() ?? "",
+    apiKey,
     model: modelInput?.value.trim() ?? "",
     region: regionInput?.value.trim() ?? "",
     prompt: promptInput?.value.trim() ?? "",
@@ -205,6 +258,9 @@ function collectConfig(): TranslationEngineConfig {
     bodyJson: bodyInput?.value.trim() ?? "",
     responsePath: responsePathInput?.value.trim() ?? "",
   };
+  if (editingEngineId && !apiKey && editingEngineHasApiKey) {
+    config.keepExistingApiKey = true;
+  }
   if (isLlmEngineType(type)) {
     config.disableThinking = disableThinkingInput?.checked !== false;
   }
@@ -278,10 +334,14 @@ function renderEngineList(): void {
       consent.textContent = "数据权限";
       consent.title = "查看或重新请求此外部引擎所需的数据传输权限";
       consent.addEventListener("click", () => void requestExternalTranslationConsent(engine.hasApiKey)
-        .then((granted) => notify(granted ? "外部翻译数据权限已授权" : "未授予外部翻译数据权限", 5000))
-        .catch((error) => notify(error instanceof Error ? error.message : String(error), 5000)));
+        .then((granted) => notify(granted ? "外部翻译数据权限已授权" : "未授予外部翻译数据权限", 4000, !granted))
+        .catch((error) => notify(error instanceof Error ? error.message : String(error), 5000, true)));
       actions.append(consent);
     }
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.textContent = "编辑";
+    edit.addEventListener("click", () => startEditingEngine(engine));
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.textContent = engine.enabled ? "停用" : "启用";
@@ -290,8 +350,8 @@ function renderEngineList(): void {
     remove.type = "button";
     remove.className = "danger";
     remove.textContent = "删除";
-    remove.addEventListener("click", () => void removeEngine(engine.id));
-    actions.append(toggle, remove);
+    remove.addEventListener("click", () => void removeEngine(engine));
+    actions.append(edit, toggle, remove);
     row.append(copy, badge, actions);
     engineList.append(row);
   }
@@ -299,6 +359,9 @@ function renderEngineList(): void {
 
 function applyState(state: EngineUiState): void {
   engineState = state;
+  if (editingEngineId && !state.engines.some((item) => item.id === editingEngineId)) {
+    exitEditMode();
+  }
   renderActiveSelect();
   renderEngineList();
 }
@@ -332,34 +395,48 @@ async function setActive(id: string): Promise<void> {
             : "翻译引擎已切换",
     );
   } catch (error) {
-    notify(error instanceof Error ? error.message : String(error), 5000);
+    notify(error instanceof Error ? error.message : String(error), 5000, true);
   }
 }
 
 async function setEnabled(id: string, enabled: boolean): Promise<void> {
   try {
     await requestState({ type: "set-translation-engine-enabled", id, enabled });
-    notify(enabled ? "翻译引擎已启用" : "翻译引擎已停用");
+    notify(enabled ? "外部翻译引擎已启用" : "外部翻译引擎已停用");
   } catch (error) {
-    notify(error instanceof Error ? error.message : String(error), 5000);
+    notify(error instanceof Error ? error.message : String(error), 5000, true);
   }
 }
 
-async function removeEngine(id: string): Promise<void> {
+async function removeEngine(engine: EngineView): Promise<void> {
+  if (!window.confirm(`确定要删除外部翻译引擎「${engine.name}」吗？此操作无法撤销。`)) return;
   try {
-    await requestState({ type: "delete-translation-engine", id });
-    notify("翻译引擎已删除");
+    await requestState({ type: "delete-translation-engine", id: engine.id });
+    if (editingEngineId === engine.id) exitEditMode();
+    notify(`已删除外部翻译引擎「${engine.name}」`);
   } catch (error) {
-    notify(error instanceof Error ? error.message : String(error), 5000);
+    notify(error instanceof Error ? error.message : String(error), 5000, true);
   }
 }
 
+function syncModelPickerSelection(): void {
+  if (!modelPickerList || !selectModelPickerButton) return;
+  for (const row of Array.from(modelPickerList.querySelectorAll<HTMLElement>(".model-picker-item"))) {
+    const radio = row.querySelector<HTMLInputElement>("input[type='radio']");
+    row.classList.toggle("selected", Boolean(radio && radio.value === selectedPickerModel));
+  }
+  selectModelPickerButton.disabled = !selectedPickerModel;
+}
 
 function renderModelPicker(): void {
   if (!modelPickerList || !modelPickerCount || !modelPickerEmpty || !selectModelPickerButton) return;
   const query = modelPickerSearch?.value.trim().toLocaleLowerCase() ?? "";
   const filtered = query
-    ? modelPickerModels.filter((model) => model.id.toLocaleLowerCase().includes(query) || model.ownedBy?.toLocaleLowerCase().includes(query))
+    ? modelPickerModels.filter((model) =>
+        model.id.toLocaleLowerCase().includes(query)
+        || model.name?.toLocaleLowerCase().includes(query)
+        || model.ownedBy?.toLocaleLowerCase().includes(query),
+      )
     : modelPickerModels;
 
   modelPickerCount.textContent = modelPickerLoading
@@ -403,7 +480,7 @@ function renderModelPicker(): void {
     }
     radio.addEventListener("change", () => {
       selectedPickerModel = model.id;
-      renderModelPicker();
+      syncModelPickerSelection();
     });
     modelPickerList.append(row);
   }
@@ -427,7 +504,7 @@ async function loadModelPickerModels(): Promise<void> {
   try {
     const config = collectConfig();
     if (!supportsModelDiscovery(config.type)) throw new Error("当前类型不支持自动获取模型");
-    if (config.apiKey) {
+    if (config.apiKey || config.keepExistingApiKey) {
       const granted = await requestExternalAuthenticationConsent();
       if (!granted) throw new Error("未授权向模型服务发送 API Key");
     }
@@ -470,47 +547,57 @@ async function testConfig(): Promise<void> {
     if (isLlmEngineType(config.type) && !config.model) {
       throw new Error("请先点击「获取模型」选择模型，或手动填写模型 ID");
     }
-    const granted = await requestExternalTranslationConsent(Boolean(config.apiKey));
+    const granted = await requestExternalTranslationConsent(Boolean(config.apiKey || config.keepExistingApiKey));
     if (!granted) throw new Error("未授权向外部翻译服务发送测试内容");
     const response = await sendRuntimeMessage<EngineResponse>({ type: "test-translation-engine", config });
     if (!response?.ok) throw new Error(response?.error ?? "连接测试失败");
     notify(`测试成功 · ${response.preview ?? "翻译服务可用"}`, 5000);
   } catch (error) {
-    notify(error instanceof Error ? error.message : String(error), 6000);
+    notify(error instanceof Error ? error.message : String(error), 6000, true);
   } finally {
     testButton.disabled = false;
     testButton.textContent = "测试连接";
   }
 }
 
-async function addConfig(): Promise<void> {
+async function saveConfig(): Promise<void> {
   if (!addButton) return;
+  const wasEditing = editingEngineId !== null;
   addButton.disabled = true;
-  addButton.textContent = "添加中…";
+  addButton.textContent = wasEditing ? "保存中…" : "添加中…";
   try {
     const config = collectConfig();
     if (isLlmEngineType(config.type) && !config.model) {
       throw new Error("请先点击「获取模型」选择模型，或手动填写模型 ID");
     }
     await requestState({ type: "save-translation-engine", config });
-    if (apiKeyInput) apiKeyInput.value = "";
-    notify(`${config.name} 已添加`);
+    if (wasEditing) {
+      exitEditMode();
+      notify(`${config.name} 已更新`);
+    } else {
+      if (apiKeyInput) apiKeyInput.value = "";
+      notify(`${config.name} 已添加`);
+    }
   } catch (error) {
-    notify(error instanceof Error ? error.message : String(error), 6000);
+    notify(error instanceof Error ? error.message : String(error), 6000, true);
   } finally {
     addButton.disabled = false;
-    addButton.textContent = "添加引擎";
+    syncEngineFormChrome();
   }
 }
 
 async function refreshTranslationEngines(): Promise<void> {
   const response = await sendRuntimeMessage<EngineResponse>({ type: "get-translation-engines" });
-  if (!response?.ok || !response.state) throw new Error(response?.error ?? "无法读取翻译引擎");
+  if (!response?.ok || !response.state) throw new Error(response?.error ?? "无法读取外部翻译引擎");
   applyState(response.state);
 }
 
 export async function initializeTranslationEngines(): Promise<void> {
-  typeSelect?.addEventListener("change", applyPreset);
+  typeSelect?.addEventListener("change", () => {
+    if (!editingEngineId) applyPreset();
+    else updateConditionalFields();
+  });
+  cancelEditButton?.addEventListener("click", exitEditMode);
   getModelsButton?.addEventListener("click", openModelPicker);
   refreshModelPickerButton?.addEventListener("click", () => void loadModelPickerModels());
   cancelModelPickerButton?.addEventListener("click", closeModelPicker);
@@ -523,11 +610,11 @@ export async function initializeTranslationEngines(): Promise<void> {
   activeSelect?.addEventListener("change", () => void setActive(activeSelect.value));
   activeConsentButton?.addEventListener("click", () => {
     void requestExternalTranslationConsent(false)
-      .then((granted) => notify(granted ? "外部翻译数据权限已授权" : "未授予外部翻译数据权限", 5000))
-      .catch((error) => notify(error instanceof Error ? error.message : String(error), 5000));
+      .then((granted) => notify(granted ? "外部翻译数据权限已授权" : "未授予外部翻译数据权限", 4000, !granted))
+      .catch((error) => notify(error instanceof Error ? error.message : String(error), 5000, true));
   });
   testButton?.addEventListener("click", () => void testConfig());
-  addButton?.addEventListener("click", () => void addConfig());
+  addButton?.addEventListener("click", () => void saveConfig());
   browser.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "local") return;
     if (changes.activeTranslationEngineId || changes.translationEngines) {
@@ -535,5 +622,6 @@ export async function initializeTranslationEngines(): Promise<void> {
     }
   });
   applyPreset();
+  syncEngineFormChrome();
   await refreshTranslationEngines();
 }

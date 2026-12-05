@@ -16,7 +16,10 @@ describe("top-level context menu invariants", () => {
     const sendMessage = vi.fn()
       .mockResolvedValueOnce({ pageTranslated: true })
       .mockResolvedValueOnce({ pageTranslated: false })
-      .mockRejectedValueOnce(new Error("Receiving end does not exist"));
+      .mockRejectedValueOnce(new Error("Receiving end does not exist"))
+      .mockResolvedValueOnce({ ok: true });
+    let onCommandHandler: ((command: string, tab?: { id?: number; url?: string }) => void) | null = null;
+    const tabsCreate = vi.fn(async () => undefined);
 
     vi.stubGlobal("browser", {
       storage: {
@@ -34,7 +37,15 @@ describe("top-level context menu invariants", () => {
       },
       tabs: {
         sendMessage,
-        create: vi.fn(async () => undefined),
+        create: tabsCreate,
+        query: vi.fn(async () => [{ id: 42, url: "https://example.com/article" }]),
+      },
+      commands: {
+        onCommand: {
+          addListener: vi.fn((fn: (command: string, tab?: { id?: number; url?: string }) => void) => {
+            onCommandHandler = fn;
+          }),
+        },
       },
       contextMenus: {
         remove: vi.fn(async (id: string) => {
@@ -80,14 +91,23 @@ describe("top-level context menu invariants", () => {
     onShownHandler!({ frameId: 0 }, { id: 11 });
     await vi.waitFor(() => expect(updated).toContainEqual({
       id: "pagelingo-translate-page",
-      props: { title: "PageLingo · 翻译文字" },
+      props: { title: "PageLingo · 翻译本页" },
     }));
 
     updated.length = 0;
     onShownHandler!({ frameId: 0 }, { id: 12 });
     await vi.waitFor(() => expect(updated).toContainEqual({
       id: "pagelingo-translate-page",
-      props: { title: "PageLingo · 翻译文字" },
+      props: { title: "PageLingo · 翻译本页" },
+    }));
+
+    expect(onCommandHandler).toBeTypeOf("function");
+    onCommandHandler!("toggle-page-translation", { id: 42, url: "https://example.com/article" });
+    await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledWith(42, { type: "toggle-page-translation" }, { frameId: 0 }));
+
+    onCommandHandler!("toggle-page-translation", { id: 43, url: "file:///tmp/paper.pdf" });
+    await vi.waitFor(() => expect(tabsCreate).toHaveBeenCalledWith({
+      url: "moz-extension://test/reader.html?localPdf=1&name=paper.pdf",
     }));
   });
 });

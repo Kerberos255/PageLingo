@@ -9,15 +9,9 @@ import {
 import { mergeOcrRegions, type OcrRegion } from "./ocr-layout";
 import { MAX_OCR_IMAGE_SIDE } from "./ocr-models";
 import { buildPdfBlocksFromOcr, type LayoutMaskPlan } from "../reader/pdf-ocr-layout";
-import { loadSettings } from "../shared/settings";
-import { sendFrameMessage } from "../shared/main-frame-message";
 import { fetchBoundedBytes, readResponseBytesWithLimit } from "../shared/bounded-fetch";
-
-const IMAGE_MENU_ID = "pagelingo-translate-image";
-const PAGE_MENU_ID = "pagelingo-translate-page";
-const SELECTION_MENU_ID = "pagelingo-translate-selection";
-const LEGACY_RETRANSLATE_SEGMENT_MENU_ID = "pagelingo-retranslate-segment";
-const OPEN_PDF_MENU_ID = "pagelingo-open-pdf-reader";
+import { initializeBrowserControls } from "../shared/browser-controls";
+import { loadSettings } from "../shared/settings";
 
 const DOCUMENT_FETCH_MAX_BYTES = 64 * 1024 * 1024;
 const DOCUMENT_FETCH_TIMEOUT_MS = 60_000;
@@ -601,124 +595,6 @@ export async function handleImageRuntimeMessage(
   return undefined;
 }
 
-async function removeContextMenu(id: string): Promise<void> {
-  try {
-    await browser.contextMenus.remove(id);
-  } catch {
-    // Missing menu is expected during first startup.
-  }
-}
-
-async function syncContextMenu(): Promise<void> {
-  await Promise.all([
-    removeContextMenu(IMAGE_MENU_ID),
-    removeContextMenu(PAGE_MENU_ID),
-    removeContextMenu(SELECTION_MENU_ID),
-    removeContextMenu(LEGACY_RETRANSLATE_SEGMENT_MENU_ID),
-    removeContextMenu(OPEN_PDF_MENU_ID),
-  ]);
-  const settings = await loadSettings();
-  // Firefox folds an extension's context menu into a submenu whenever >=2 items are
-  // simultaneously visible in the same context. Keep page, selection, and image actions
-  // disjoint so each stays directly clickable in the top-level menu before and after translation.
-  browser.contextMenus.create({
-    id: SELECTION_MENU_ID,
-    title: "PageLingo · 翻译所选内容",
-    contexts: ["selection"],
-  });
-  browser.contextMenus.create({
-    id: PAGE_MENU_ID,
-    title: "PageLingo · 翻译文字",
-    contexts: ["page", "link"],
-  });
-  browser.contextMenus.create({
-    id: OPEN_PDF_MENU_ID,
-    title: "PageLingo · 在阅读器中打开 PDF",
-    contexts: ["link"],
-    targetUrlPatterns: ["http://*/*.pdf*", "https://*/*.pdf*", "http://*/*.PDF*", "https://*/*.PDF*"],
-  });
-  if (settings.imageTranslationEnabled) {
-    browser.contextMenus.create({
-      id: IMAGE_MENU_ID,
-      title: "PageLingo · 翻译图片",
-      contexts: ["image"],
-    });
-  }
-}
-
-function sendContextMessage(
-  tabId: number,
-  info: browser.contextMenus.OnClickData | ContextMenuFrameInfo,
-  message: unknown,
-): Promise<unknown> {
-  const options = typeof info.frameId === "number" ? { frameId: info.frameId } : undefined;
-  return browser.tabs.sendMessage(tabId, message, options);
-}
-
-async function refreshContextMenuTitles(
-  info: ContextMenuFrameInfo,
-  tab?: browser.tabs.Tab,
-): Promise<void> {
-  if (!tab?.id) return;
-  try {
-    const state = await sendContextMessage(tab.id, info, {
-      type: "get-context-menu-state",
-      srcUrl: typeof info.srcUrl === "string" ? info.srcUrl : undefined,
-    }) as { pageTranslated?: boolean; imageTranslated?: boolean } | undefined;
-    await browser.contextMenus.update(PAGE_MENU_ID, {
-      title: state?.pageTranslated ? "PageLingo · 显示原文" : "PageLingo · 翻译文字",
-    });
-    if (typeof info.srcUrl === "string") {
-      try {
-        await browser.contextMenus.update(IMAGE_MENU_ID, {
-          title: state?.imageTranslated ? "PageLingo · 还原图片" : "PageLingo · 翻译图片",
-        });
-      } catch {
-        // Image translation may be disabled, so the image menu may not exist.
-      }
-    }
-    if (typeof browser.contextMenus.refresh === "function") await browser.contextMenus.refresh();
-  } catch {
-    try {
-      await browser.contextMenus.update(PAGE_MENU_ID, { title: "PageLingo · 翻译文字" });
-      if (typeof browser.contextMenus.refresh === "function") await browser.contextMenus.refresh();
-    } catch {
-      // Ignore if menu is not ready yet.
-    }
-  }
-}
-
 export function initializeImageTranslation(): void {
-  browser.contextMenus.onClicked.addListener((info, tab) => {
-    if (!tab?.id) return;
-    if (info.menuItemId === SELECTION_MENU_ID) {
-      const selectionText = typeof info.selectionText === "string" ? info.selectionText : undefined;
-      void sendFrameMessage(tab.id, info.frameId ?? 0, {
-        type: "translate-selection",
-        selectionText,
-      }).catch(() => undefined);
-      return;
-    }
-    if (info.menuItemId === OPEN_PDF_MENU_ID && typeof info.linkUrl === "string") {
-      const readerUrl = `${browser.runtime.getURL("reader.html")}?url=${encodeURIComponent(info.linkUrl)}`;
-      void browser.tabs.create({ url: readerUrl }).catch(() => undefined);
-      return;
-    }
-    if (info.menuItemId === IMAGE_MENU_ID && typeof info.srcUrl === "string") {
-      void sendFrameMessage(tab.id, info.frameId ?? 0, { type: "toggle-image-translation", srcUrl: info.srcUrl }).catch(() => undefined);
-      return;
-    }
-    if (info.menuItemId === PAGE_MENU_ID) {
-      void sendFrameMessage(tab.id, info.frameId ?? 0, { type: "toggle-page-translation" }).catch(() => undefined);
-    }
-  });
-  browser.contextMenus.onShown?.addListener((info, tab) => {
-    void refreshContextMenuTitles(info, tab);
-  });
-  browser.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName === "local" && changes.imageTranslationEnabled) void syncContextMenu();
-  });
-  browser.runtime.onInstalled.addListener(() => void syncContextMenu());
-  browser.runtime.onStartup.addListener(() => void syncContextMenu());
-  void syncContextMenu();
+  initializeBrowserControls();
 }

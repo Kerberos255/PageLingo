@@ -58,13 +58,14 @@ const FATAL_SUBTITLE_ERROR_RE = /数据权限|请填写 API Key|请填写模型�
 
 export type EffectiveSubtitleMode = "bilingual" | "translation" | "off";
 
-type ActiveTranslationStatus = "none" | "translating" | "retrying" | "missing-pack";
+type ActiveTranslationStatus = "none" | "translating" | "retrying" | "missing-pack" | "fatal-error";
 
 interface SubtitleTranslationFailure {
   attempts: number;
   retryAfter: number;
   fatal: boolean;
   missingPack: boolean;
+  message?: string;
 }
 
 function isFatalSubtitleTranslationError(error: unknown): boolean {
@@ -1468,7 +1469,8 @@ export class VideoSubtitleManager {
     const status = translated
       ? "none"
       : this.#activeTranslationStatusForLive(session, session.liveSourceText);
-    this.#renderCaptionTexts(session, session.liveSourceText, translated, mode, status);
+    const detail = translated ? undefined : session.liveFailed.get(session.liveSourceText)?.message;
+    this.#renderCaptionTexts(session, session.liveSourceText, translated, mode, status, detail);
   }
 
   async #translateLiveDomCaption(session: AttachedVideoSession, text: string): Promise<void> {
@@ -1506,6 +1508,7 @@ export class VideoSubtitleManager {
       sourceLanguage,
       targetLanguage,
       this.#settings.builtinGlossaryEnabled,
+      this.#settings.enabledBuiltinDomains,
     );
     const engineId = this.#settings.videoSubtitle.engineId !== "follow"
       ? this.#settings.videoSubtitle.engineId
@@ -1835,6 +1838,7 @@ export class VideoSubtitleManager {
   ): SubtitleTranslationFailure {
     const fatal = isFatalSubtitleTranslationError(error);
     const missingPack = isMissingLanguagePackError(error);
+    const rawMessage = error instanceof Error ? error.message : String(error ?? "");
     const attempts = (map.get(key)?.attempts ?? 0) + 1;
     const delayMs = !fatal && attempts <= this.#retryDelaysMs.length
       ? this.#retryDelaysMs[attempts - 1]!
@@ -1844,6 +1848,7 @@ export class VideoSubtitleManager {
       retryAfter: Number.isFinite(delayMs) ? this.#now() + delayMs : Number.POSITIVE_INFINITY,
       fatal,
       missingPack,
+      ...(fatal && rawMessage ? { message: rawMessage } : {}),
     };
     if (maxEntries && !map.has(key) && map.size >= maxEntries) {
       const oldest = map.keys().next();
@@ -1883,6 +1888,7 @@ export class VideoSubtitleManager {
     if (session.inFlight.has(index)) return "translating";
     const failure = session.failed.get(index);
     if (failure?.missingPack) return "missing-pack";
+    if (failure?.fatal) return "fatal-error";
     if (failure && this.#isRetryPending(failure, this.#now())) return "retrying";
     return "none";
   }
@@ -1891,11 +1897,12 @@ export class VideoSubtitleManager {
     if (session.liveInFlight.has(text)) return "translating";
     const failure = session.liveFailed.get(text);
     if (failure?.missingPack) return "missing-pack";
+    if (failure?.fatal) return "fatal-error";
     if (failure && this.#isRetryPending(failure, this.#now())) return "retrying";
     return "none";
   }
 
-  #renderStatusIndicator(session: AttachedVideoSession, status: ActiveTranslationStatus): void {
+  #renderStatusIndicator(session: AttachedVideoSession, status: ActiveTranslationStatus, detailMessage?: string): void {
     if (status === "none") {
       session.statusEl.hidden = true;
       session.statusEl.textContent = "";
@@ -1909,7 +1916,12 @@ export class VideoSubtitleManager {
       const dirLabel = pair
         ? `${languageLabel(pair.sourceLanguage)} → ${languageLabel(pair.targetLanguage)}`
         : "该方向";
-      session.statusEl.textContent = `缺少 ${dirLabel} 离线语言包（请下载反向包或切换引擎）`;
+      session.statusEl.textContent = `缺少 ${dirLabel} 离线语言包（请下载语言包或切换引擎）`;
+      return;
+    }
+    if (status === "fatal-error") {
+      const clean = (detailMessage || "").trim().slice(0, 72);
+      session.statusEl.textContent = clean ? `字幕翻译失败：${clean}` : "字幕翻译失败，请检查引擎设置或授权";
       return;
     }
     session.statusEl.textContent = status === "retrying" ? "重试翻译中…" : "翻译中…";
@@ -2173,6 +2185,7 @@ export class VideoSubtitleManager {
       sourceLanguage,
       targetLanguage,
       this.#settings.builtinGlossaryEnabled,
+      this.#settings.enabledBuiltinDomains,
     );
     const engineId = this.#settings.videoSubtitle.engineId !== "follow"
       ? this.#settings.videoSubtitle.engineId
@@ -2266,7 +2279,8 @@ export class VideoSubtitleManager {
     const cue = session.cues[index]!;
     const translated = cue.translatedText ?? "";
     const status = translated ? "none" : this.#activeTranslationStatusForCue(session, index);
-    this.#renderCaptionTexts(session, cue.text, translated, mode, status);
+    const detail = translated ? undefined : session.failed.get(index)?.message;
+    this.#renderCaptionTexts(session, cue.text, translated, mode, status, detail);
   }
 
   #renderCaptionTexts(
@@ -2275,6 +2289,7 @@ export class VideoSubtitleManager {
     translatedText: string,
     mode: Exclude<EffectiveSubtitleMode, "off">,
     status: ActiveTranslationStatus = "none",
+    detailMessage?: string,
   ): void {
     const sameText = Boolean(translatedText && translatedText.trim() === sourceText.trim());
     const activeStatus = translatedText ? "none" : status;
@@ -2286,7 +2301,7 @@ export class VideoSubtitleManager {
       // as an unobtrusive fallback instead of flashing blank.
       session.translationEl.hidden = false;
       session.translationEl.textContent = translatedText || sourceText;
-      this.#renderStatusIndicator(session, activeStatus);
+      this.#renderStatusIndicator(session, activeStatus, detailMessage);
       session.boxEl.dataset.learning = "false";
       session.boxEl.dataset.revealed = "false";
       session.wrapEl.hidden = false;
@@ -2318,7 +2333,7 @@ export class VideoSubtitleManager {
     } else {
       session.translationEl.hidden = true;
       session.translationEl.textContent = "";
-      this.#renderStatusIndicator(session, activeStatus);
+      this.#renderStatusIndicator(session, activeStatus, detailMessage);
       session.boxEl.dataset.learning = "false";
       session.boxEl.dataset.revealed = "false";
     }

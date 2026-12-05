@@ -441,7 +441,7 @@ export class SelectionTranslatorController {
       return;
     }
     const target = event.target as HTMLElement | null;
-    if (target?.closest?.("input, textarea, [contenteditable='true']")) return;
+    if (target?.isContentEditable || target?.closest?.("input, textarea, [contenteditable]:not([contenteditable='false'])")) return;
     if (this.mouseUpTimer) clearTimeout(this.mouseUpTimer);
     this.mouseUpTimer = setTimeout(() => {
       const anchor = captureActiveSelection();
@@ -578,6 +578,21 @@ export class SelectionTranslatorController {
     (this.doc.body ?? this.doc.documentElement).append(host);
     this.popoverHost = host;
 
+    const repositionCard = (): void => {
+      if (!host.isConnected) return;
+      const rect = card.getBoundingClientRect();
+      if (!(rect.height > 0)) return;
+      const belowTop = anchor.rect.bottom + 8;
+      const aboveTop = anchor.rect.top - rect.height - 8;
+      let nextTop = belowTop + rect.height <= window.innerHeight - 12
+        ? belowTop
+        : aboveTop >= 12
+          ? aboveTop
+          : Math.max(12, window.innerHeight - rect.height - 12);
+      nextTop = Math.max(12, Math.min(window.innerHeight - rect.height - 12, nextTop));
+      host.style.setProperty("top", `${Math.round(nextTop)}px`, "important");
+    };
+
     let latestTranslation = "";
     let activeInsertedEl: HTMLElement | null = null;
     let insertedTranslation = "";
@@ -619,6 +634,7 @@ export class SelectionTranslatorController {
           sourceLanguage,
           targetLanguage,
           settings.builtinGlossaryEnabled,
+          settings.enabledBuiltinDomains,
         );
         const lines = anchor.text.replace(/\r\n?/g, "\n").split("\n");
         const translatedLines = await Promise.all(lines.map(async (line) => {
@@ -644,12 +660,14 @@ export class SelectionTranslatorController {
         copyBtn.disabled = !latestTranslation;
         retranslateBtn.disabled = false;
         syncInsertButton();
+        repositionCard();
       } catch (error) {
         if (seq !== this.activeSeq) return;
         resultEl.className = "pl-result is-error";
         resultEl.textContent = error instanceof Error ? error.message : String(error);
         retranslateBtn.disabled = false;
         syncInsertButton();
+        repositionCard();
       }
     };
 
@@ -662,6 +680,9 @@ export class SelectionTranslatorController {
       void navigator.clipboard.writeText(latestTranslation).then(() => {
         copyBtn.textContent = "已复制";
         setTimeout(() => { copyBtn.textContent = "复制"; }, 1400);
+      }).catch(() => {
+        copyBtn.textContent = "复制失败";
+        setTimeout(() => { copyBtn.textContent = "复制"; }, 1600);
       });
     });
 

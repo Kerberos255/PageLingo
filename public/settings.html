@@ -41,6 +41,10 @@
               <label class="switch"><input id="selection-quick-translate-button" type="checkbox" aria-labelledby="label-selection-quick-translate" /><i aria-hidden="true"></i></label>
             </div>
             <div class="setting-row">
+              <span><strong>快捷键</strong><small>一键翻译当前网页，再按一次恢复原文（可在浏览器扩展快捷键页修改）</small></span>
+              <kbd id="shortcut-display" class="shortcut-kbd">Alt+Q</kbd>
+            </div>
+            <div class="setting-row">
               <span><strong>翻译缓存</strong><small id="translation-cache-status">正在读取缓存状态…</small></span>
               <button id="clear-translation-cache" type="button" class="ghost-button">清空缓存</button>
             </div>
@@ -153,21 +157,40 @@
           <p class="hint rule-priority">网站的“不自动翻译”规则优先于语言规则。</p>
         </section>
         <section id="glossary" class="section settings-page">
-          <div class="section-heading glossary-heading"><div><h2>术语库</h2><p>管理品牌、技术词和项目专属术语。多个术语库可以同时启用。</p></div><button id="create-glossary" type="button" class="primary-inline">新建术语库</button></div>
-          <div class="glossary-note">只写原词可保留品牌和专有名词。写“原词 = 译法”可固定用词。</div>
+          <div class="section-heading glossary-heading"><div><h2>术语库</h2><p>按需开启专业领域术语包，或新建 / 导入项目专属术语。多个术语库可同时启用，自定义术语优先于内置库。</p></div><button id="create-glossary" type="button" class="primary-inline">新建术语库</button></div>
+          <div class="glossary-note">只写原词可保留品牌和专有名词；写“原词 = 译法”可固定用词。内置领域包默认关闭，按需开启即可。</div>
+          <h3 class="glossary-subhead">内置术语库</h3>
           <div class="glossary-grid">
             <article class="glossary-card builtin">
-              <div class="glossary-card-top"><strong>默认术语库</strong><label class="switch"><input id="builtin-glossary-enabled" aria-label="启用默认术语库" type="checkbox" checked /><i aria-hidden="true"></i></label></div>
-              <p>保留常见品牌、机构和项目名的原文。</p>
+              <div class="glossary-card-top"><div><strong>默认品牌术语库</strong><span class="glossary-handle">内置 · 默认开启</span></div><label class="switch"><input id="builtin-glossary-enabled" aria-label="启用默认品牌术语库" type="checkbox" checked /><i aria-hidden="true"></i></label></div>
+              <p>保留常见科技品牌、机构、开发工具和产品名的原文，避免误译。</p>
             </article>
+            <div id="glossary-domain-list" class="glossary-collection-list"></div>
+          </div>
+          <h3 class="glossary-subhead">自定义术语库</h3>
+          <div class="glossary-grid">
             <div id="glossary-collection-list" class="glossary-collection-list"></div>
           </div>
           <div id="glossary-editor" class="setting-card glossary-editor-panel" hidden>
-            <div class="glossary-editor-head"><div><strong id="glossary-editor-title">新建术语库</strong><span>每行一个术语。只写原词表示“保留原文”；写“原词 = 译法”表示“指定译法”。</span></div><button id="close-glossary-editor" type="button" class="ghost-button">关闭</button></div>
+            <div class="glossary-editor-head"><div><strong id="glossary-editor-title">新建术语库</strong><span>每行一个术语。只写原词表示“保留原文”；写“原词 = 译法”表示“指定译法”。</span></div><button id="close-glossary-editor" type="button" class="model-picker-close" aria-label="关闭编辑器">×</button></div>
             <label class="glossary-field"><span>名称</span><input id="glossary-name" type="text" maxlength="80" placeholder="例如：技术文档术语" /></label>
+            <div id="glossary-import-dropzone" class="glossary-import-bar" tabindex="0" role="button" aria-label="拖拽或点击导入术语文件">
+              <div class="glossary-import-copy">
+                <strong>导入术语文件</strong>
+                <span>拖拽或点击上传 .txt / .csv / .tsv / .xlsx（1 列保留原文，2 列为 原词 = 译法，自动跳过表头并去重合并）</span>
+              </div>
+              <button id="glossary-import-pick" type="button" class="ghost-button">选择文件</button>
+              <input id="glossary-import-file" type="file" accept=".txt,.csv,.tsv,.xlsx,text/plain,text/csv" hidden />
+            </div>
             <label class="glossary-field"><span>术语</span><textarea id="glossary-entries" class="terminology-editor" rows="12" spellcheck="false" placeholder="例如：&#10;TypeScript&#10;WebAssembly&#10;Gateway = 网关&#10;Control UI = 控制界面"></textarea></label>
-            <div class="glossary-legend"><span><b>TypeScript</b> → 保留原文</span><span><b>Gateway = 网关</b> → 指定译法</span></div>
-            <div class="glossary-editor-actions"><button id="delete-glossary" type="button" class="danger-button" hidden>删除术语库</button><span></span><button id="cancel-glossary" type="button" class="ghost-button">取消</button><button id="save-glossary" type="button" class="primary-inline">保存</button></div>
+            <div class="glossary-toolbar-row">
+              <div class="glossary-legend"><span><b>TypeScript</b> → 保留原文</span><span><b>Gateway = 网关</b> → 指定译法</span></div>
+              <div class="glossary-export-actions">
+                <button id="export-glossary-txt" type="button" class="ghost-button">导出 TXT</button>
+                <button id="export-glossary-csv" type="button" class="ghost-button">导出 CSV</button>
+              </div>
+            </div>
+            <div class="glossary-editor-actions"><button id="delete-glossary" type="button" class="danger-button" hidden>删除术语库</button><button id="cancel-glossary" type="button" class="ghost-button">取消</button><button id="save-glossary" type="button" class="primary-inline">保存</button></div>
           </div>
         </section>
         <section id="languages" class="section settings-page">
@@ -300,14 +323,14 @@
         <section id="engine" class="section settings-page">
           <div class="section-heading"><h2>翻译引擎</h2></div>
           <div class="setting-card stack-card">
-            <div class="setting-row"><label for="active-engine-select"><strong>当前引擎</strong><small>本地引擎在 Firefox 内翻译。选择微软 / Google 翻译或外部 API 引擎时，待译文字会发送给对应服务。</small></label><div class="active-engine-controls"><select id="active-engine-select"></select><button id="active-engine-consent" type="button" hidden>数据权限</button></div></div>
+            <div class="setting-row"><label for="active-engine-select"><strong>当前引擎</strong><small>本地引擎完全在浏览器内离线翻译。选择微软 / Google 翻译或外部翻译引擎时，待译文字会发送给对应服务。</small></label><div class="active-engine-controls"><select id="active-engine-select"></select><button id="active-engine-consent" type="button" hidden>数据权限</button></div></div>
           </div>
           <div class="setting-card">
-            <div class="setting-copy"><strong>外部引擎</strong><span>API 密钥保存在当前 Firefox 配置中。</span></div>
+            <div class="setting-copy"><strong>已配置的外部翻译引擎</strong><span>API 密钥仅保存在当前浏览器本地配置中，不会上传到第三方服务器。</span></div>
             <div id="translation-engine-list" class="engine-list"></div>
           </div>
-          <div class="setting-card engine-form-card">
-            <div class="setting-copy"><div><strong>添加翻译引擎</strong><span>选择服务后填写连接信息。</span></div></div>
+          <div id="engine-form-card" class="setting-card engine-form-card">
+            <div class="setting-copy"><div><strong id="engine-form-title">添加外部翻译引擎</strong><span id="engine-form-subtitle">选择服务后填写连接信息。</span></div></div>
             <div class="engine-form-grid">
               <label><span>类型</span><select id="engine-type">
                 <optgroup label="传统翻译 API">
@@ -349,7 +372,7 @@
               <label class="engine-wide" data-engine-field="custom"><span>请求体 JSON 模板</span><textarea id="engine-body-json" rows="5" spellcheck="false" placeholder='{"text":"{{html}}","source":"{{source}}","target":"{{target}}"}'></textarea></label>
               <label class="engine-wide" data-engine-field="custom"><span>响应路径</span><input id="engine-response-path" type="text" spellcheck="false" placeholder="data.translatedText" /></label>
             </div>
-            <div class="engine-form-actions"><button id="test-translation-engine" type="button">测试连接</button><button id="add-translation-engine" type="button" class="primary">添加引擎</button></div>
+            <div class="engine-form-actions"><button id="cancel-edit-engine" type="button" hidden>取消编辑</button><button id="test-translation-engine" type="button">测试连接</button><button id="add-translation-engine" type="button" class="primary">添加引擎</button></div>
           </div>
         </section>
 
@@ -387,6 +410,24 @@
                 <button id="clear-all-rules" type="button" class="danger-button">清空全部</button>
                 <span></span>
                 <button id="done-rules-manager" type="button" class="primary">完成</button>
+              </div>
+            </div>
+          </dialog>
+          <dialog id="glossary-preview-dialog" class="model-picker-dialog">
+            <div class="model-picker-shell">
+              <div class="model-picker-head">
+                <div><strong id="glossary-preview-title">内置术语库</strong><span id="glossary-preview-count">共 0 条</span></div>
+                <button id="close-glossary-preview" type="button" class="model-picker-close" aria-label="关闭">×</button>
+              </div>
+              <div class="model-picker-search-row">
+                <input id="glossary-preview-search" type="search" placeholder="搜索词条..." autocomplete="off" />
+              </div>
+              <div id="glossary-preview-list" class="glossary-preview-list"></div>
+              <div id="glossary-preview-empty" class="model-picker-empty" hidden>没有匹配的词条</div>
+              <div class="model-picker-actions">
+                <button id="copy-domain-as-custom" type="button">复制为自定义库</button>
+                <span></span>
+                <button id="done-glossary-preview" type="button" class="primary">关闭</button>
               </div>
             </div>
           </dialog>

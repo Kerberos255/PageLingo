@@ -1651,12 +1651,18 @@ describe("video subtitle translating indicator and transient failure cooldown re
       },
     });
 
-    await fatalManager.start();
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    expect(fatalAttempts).toBe(1);
-    const fatalHost = fatalContainer.querySelector<HTMLDivElement>('[data-flt-generated="video-subtitle"]')!;
-    expect(fatalHost.shadowRoot!.querySelector<HTMLDivElement>(".pl-sub-status")!.hidden).toBe(true);
-    fatalManager.dispose();
+    try {
+      await fatalManager.start();
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(fatalAttempts).toBe(1);
+      const fatalHost = fatalContainer.querySelector<HTMLDivElement>('[data-flt-generated="video-subtitle"]')!;
+      const fatalStatus = fatalHost.shadowRoot!.querySelector<HTMLDivElement>(".pl-sub-status")!;
+      expect(fatalStatus.hidden).toBe(false);
+      expect(fatalStatus.dataset.status).toBe("fatal-error");
+      expect(fatalStatus.textContent).toContain("HTTP 401");
+    } finally {
+      fatalManager.dispose();
+    }
   });
 
   it("retries transient failures for YouTube live DOM captions after cooldown", async () => {

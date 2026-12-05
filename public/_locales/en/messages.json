@@ -1,0 +1,18 @@
+{
+  "extensionName": {
+    "message": "PageLingo - Offline Web, PDF & Image",
+    "description": "Extension display name in browser add-ons list."
+  },
+  "extensionShortName": {
+    "message": "PageLingo",
+    "description": "Short extension name."
+  },
+  "extensionDescription": {
+    "message": "Local-first offline webpage, PDF, EPUB, and image translation that preserves page layout, with optional external engines.",
+    "description": "Short extension summary in browser add-ons manager."
+  },
+  "commandToggleTranslation": {
+    "message": "Translate current page / Restore original",
+    "description": "Keyboard shortcut description for toggling page translation."
+  }
+}
