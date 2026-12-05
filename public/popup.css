@@ -511,7 +511,7 @@ h1 { margin: 0; font-size: 16.5px; font-weight: 720; letter-spacing: -.025em; }
 #text-translate-input {
   display: block;
   width: 100%;
-  height: 104px;
+  height: 96px;
   min-height: 68px;
   padding: 0 4px 0 0;
   border: 0;
@@ -638,7 +638,7 @@ h1 { margin: 0; font-size: 16.5px; font-weight: 720; letter-spacing: -.025em; }
 }
 
 .text-translate-result {
-  height: 144px;
+  height: 134px;
   min-height: 72px;
   padding-right: 4px;
   overflow-y: auto;
@@ -744,11 +744,11 @@ h1 { margin: 0; font-size: 16.5px; font-weight: 720; letter-spacing: -.025em; }
   background: var(--pl-elevated);
   box-shadow: var(--pl-popover-shadow);
   overflow: hidden;
-  animation: plPopoverIn 120ms ease-out;
+  animation: plPopoverIn 90ms ease-out;
 }
 
 @keyframes plPopoverIn {
-  from { opacity: 0; transform: translateY(-4px) scale(.985); }
+  from { opacity: .45; transform: translateY(-3px) scale(.99); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
