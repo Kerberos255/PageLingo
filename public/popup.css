@@ -745,12 +745,6 @@ h1 { margin: 0; font-size: 16.5px; font-weight: 720; letter-spacing: -.025em; }
   background: var(--pl-elevated);
   box-shadow: var(--pl-popover-shadow);
   overflow: hidden;
-  animation: plPopoverIn 90ms ease-out;
-}
-
-@keyframes plPopoverIn {
-  from { opacity: .45; transform: translateY(-3px) scale(.99); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 .pl-popover-search-row {
