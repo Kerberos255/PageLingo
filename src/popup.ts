@@ -28,6 +28,11 @@ import {
 import { RuntimeMessageProvider } from "./providers/runtime-message-provider";
 import { parseHtmlBody } from "./shared/html-parser";
 import { protectLeadingListMarkerText, restoreLeadingListMarkerText } from "./core/list-marker-preserve";
+import {
+  createBoundedTextResizeController,
+  createPopupPopoverController,
+  type PopupPopoverBinding,
+} from "./popup-ui";
 
 const statusEl = document.querySelector<HTMLElement>("#status");
 const translate = document.querySelector<HTMLButtonElement>("#translate");
@@ -75,10 +80,58 @@ let pageActionInFlight = false;
 let engineSwitchedSinceTranslate = false;
 let lastTextTranslationKey = "";
 
+function createPopoverBinding(
+  select: HTMLSelectElement | null,
+  triggerId: string,
+  kind: "language" | "engine",
+  direction: "down" | "up" = "down",
+): PopupPopoverBinding | null {
+  if (!select) return null;
+  const trigger = document.querySelector<HTMLButtonElement>(`#${triggerId}`);
+  const labelEl = trigger?.querySelector<HTMLElement>(".pl-trigger-label") ?? null;
+  if (!trigger || !labelEl) return null;
+  return { select, trigger, labelEl, kind, direction };
+}
+
+const popovers = createPopupPopoverController({
+  bindings: [
+    createPopoverBinding(sourceSelect, "source-language-trigger", "language", "down"),
+    createPopoverBinding(targetSelect, "target-language-trigger", "language", "down"),
+    createPopoverBinding(engineSelect, "active-engine-trigger", "engine", "down"),
+    createPopoverBinding(textSourceSelect, "text-source-language-trigger", "language", "down"),
+    createPopoverBinding(textTargetSelect, "text-target-language-trigger", "language", "down"),
+    createPopoverBinding(textEngineSelect, "text-active-engine-trigger", "engine", "up"),
+  ].filter((item): item is PopupPopoverBinding => Boolean(item)),
+  langPopover: document.querySelector<HTMLElement>("#popup-lang-popover"),
+  langSearch: document.querySelector<HTMLInputElement>("#popup-lang-search"),
+  langList: document.querySelector<HTMLElement>("#popup-lang-list"),
+  enginePopover: document.querySelector<HTMLElement>("#popup-engine-popover"),
+  engineList: document.querySelector<HTMLElement>("#popup-engine-list"),
+});
+
+popovers.setEngineTagResolver((id) => {
+  if (id === LOCAL_TRANSLATION_ENGINE_ID) return "离线";
+  if (isBuiltinFreeEngineId(id)) return "在线";
+  return "API";
+});
+
+const textResize = createBoundedTextResizeController({
+  textInput,
+  textResult: textResultEl,
+  textResultWrap,
+  inputGrip: document.querySelector<HTMLElement>("#text-input-resize-grip"),
+  resultGrip: document.querySelector<HTMLElement>("#text-result-resize-grip"),
+});
+
 interface LanguageOption { code: string; label: string }
+interface CatalogPackSummary { language: string; installed?: boolean; partial?: boolean }
 interface CatalogResponse {
   ok?: boolean;
-  catalog?: { sourceLanguages: LanguageOption[]; targetLanguages: LanguageOption[] };
+  catalog?: {
+    sourceLanguages: LanguageOption[];
+    targetLanguages: LanguageOption[];
+    packs?: CatalogPackSummary[];
+  };
 }
 interface EngineItemView {
   id: string;
@@ -128,6 +181,7 @@ function isPdfTabUrl(rawUrl: string): boolean {
 }
 
 function setActiveTab(tabName: "page" | "text"): void {
+  popovers.close();
   for (const btn of tabButtons) {
     const active = btn.dataset.popupTab === tabName;
     btn.classList.toggle("active", active);
@@ -136,6 +190,7 @@ function setActiveTab(tabName: "page" | "text"): void {
   if (panelPage) panelPage.hidden = tabName !== "page";
   if (panelText) panelText.hidden = tabName !== "text";
   if (tabName === "text") {
+    textResize.enforceBudget("result");
     textInput?.focus();
   }
 }
@@ -170,6 +225,7 @@ function populateEngineSelect(select: HTMLSelectElement | null): void {
 function renderEngineSelect(): void {
   populateEngineSelect(engineSelect);
   populateEngineSelect(textEngineSelect);
+  popovers.syncAll();
 }
 
 function applyEngineState(state: EngineStateResponse["state"]): void {
@@ -218,6 +274,7 @@ async function switchEngine(nextId: string): Promise<void> {
       if (!granted) {
         if (engineSelect) engineSelect.value = previousId;
         if (textEngineSelect) textEngineSelect.value = previousId;
+        popovers.syncAll();
         throw new Error("未授权向外部翻译服务发送网页内容");
       }
     }
@@ -225,6 +282,7 @@ async function switchEngine(nextId: string): Promise<void> {
     if (!response?.ok || !response.state) {
       if (engineSelect) engineSelect.value = previousId;
       if (textEngineSelect) textEngineSelect.value = previousId;
+      popovers.syncAll();
       throw new Error(response?.error ?? "切换翻译引擎失败");
     }
     applyEngineState(response.state);
@@ -253,6 +311,7 @@ async function switchEngine(nextId: string): Promise<void> {
   } catch (error) {
     if (engineSelect) engineSelect.value = previousId;
     if (textEngineSelect) textEngineSelect.value = previousId;
+    popovers.syncAll();
     const msg = error instanceof Error ? error.message : String(error);
     setStatus(msg, true);
     if (panelText && !panelText.hidden) setTextMeta(msg, true);
@@ -528,20 +587,34 @@ async function translateInputText(): Promise<void> {
     lastTextTranslationKey = requestKey;
     textResultEl.textContent = translatedLines.join("\n");
     textResultWrap.hidden = false;
+    textResize.enforceBudget("result");
     if (textResultLangEl) {
       textResultLangEl.textContent = `${languageLabel(sourceLanguage)} → ${languageLabel(targetLanguage)}`;
     }
-    if (textCopyButton) textCopyButton.textContent = "复制";
-    setTextMeta(bypassCache ? "已跳过缓存重新翻译" : "");
+    setCopyButtonLabel("复制", false);
+    setTextMeta(bypassCache ? "已跳过缓存重新翻译" : idleTextMetaHint());
   } catch (error) {
     if (seq !== textTranslateSeq) return;
     setTextMeta(error instanceof Error ? error.message : String(error), true);
   } finally {
     if (seq === textTranslateSeq) {
       textSubmitButton.disabled = false;
-      textSubmitButton.textContent = "翻译 ↵";
+      textSubmitButton.textContent = "翻译";
     }
   }
+}
+
+function idleTextMetaHint(): string {
+  const len = textInput?.value.trim().length ?? 0;
+  return len > 0 ? `Enter 翻译 · ${len} 字` : "";
+}
+
+function setCopyButtonLabel(label: string, copied: boolean): void {
+  if (!textCopyButton) return;
+  const labelSpan = textCopyButton.querySelector<HTMLElement>(".text-copy-label");
+  if (labelSpan) labelSpan.textContent = label;
+  else textCopyButton.textContent = label;
+  textCopyButton.classList.toggle("is-copied", copied);
 }
 
 function swapTextLanguages(): void {
@@ -565,6 +638,7 @@ function swapTextLanguages(): void {
     textSourceSelect.value = "auto";
     textTargetSelect.value = currentSource;
   }
+  popovers.syncAll();
   if (textInput?.value.trim() && textResultWrap && !textResultWrap.hidden) {
     void translateInputText();
   }
@@ -589,13 +663,6 @@ function openReaderPage(pdfUrl?: string): void {
     }
   }
   void browser.tabs.create({ url: targetUrl }).then(() => window.close()).catch(() => undefined);
-}
-
-function autoSizeTextInput(): void {
-  if (!textInput) return;
-  textInput.style.height = "auto";
-  const nextHeight = Math.max(98, Math.min(176, textInput.scrollHeight));
-  textInput.style.height = `${nextHeight}px`;
 }
 
 for (const btn of tabButtons) {
@@ -629,10 +696,12 @@ textTargetSelect?.addEventListener("change", () => {
 });
 textInput?.addEventListener("input", () => {
   updateTextClearVisibility();
-  autoSizeTextInput();
+  textResize.autoSizeInput();
   if (!textInput.value.trim()) {
     setTextMeta("");
     if (textResultWrap) textResultWrap.hidden = true;
+  } else if (!textMeta?.classList.contains("error")) {
+    setTextMeta(idleTextMetaHint());
   }
 });
 textInput?.addEventListener("keydown", (event) => {
@@ -648,13 +717,13 @@ textClearButton?.addEventListener("click", () => {
   lastTextTranslationKey = "";
   if (textInput) {
     textInput.value = "";
-    textInput.style.height = "";
   }
   if (textResultEl) textResultEl.textContent = "";
   if (textResultWrap) textResultWrap.hidden = true;
+  textResize.resetHeights();
   if (textSubmitButton) {
     textSubmitButton.disabled = false;
-    textSubmitButton.textContent = "翻译 ↵";
+    textSubmitButton.textContent = "翻译";
   }
   setTextMeta("");
   updateTextClearVisibility();
@@ -664,11 +733,10 @@ textCopyButton?.addEventListener("click", () => {
   const value = textResultEl?.textContent ?? "";
   if (!value || !navigator.clipboard?.writeText) return;
   void navigator.clipboard.writeText(value).then(() => {
-    if (!textCopyButton) return;
-    textCopyButton.textContent = "已复制";
+    setCopyButtonLabel("已复制", true);
     if (copyResetTimer) clearTimeout(copyResetTimer);
     copyResetTimer = setTimeout(() => {
-      textCopyButton.textContent = "复制";
+      setCopyButtonLabel("复制", false);
     }, 1500);
   }).catch(() => {
     setTextMeta("复制失败，请手动选中复制", true);
@@ -721,6 +789,11 @@ void (async () => {
   fillSelect(targetSelect, targetLanguages);
   fillSelect(textSourceSelect, sourceLanguages, true);
   fillSelect(textTargetSelect, targetLanguages);
+  const cachedCodes = (catalog?.packs ?? [])
+    .filter((pack) => pack.installed || pack.partial)
+    .map((pack) => pack.language);
+  if (cachedCodes.length > 0) cachedCodes.push("en");
+  popovers.setCachedLanguages(cachedCodes);
   storedTargetLanguage = stored.targetLanguage;
   const resolvedTarget = selectHasValue(targetSelect, stored.targetLanguage) ? stored.targetLanguage : "en";
   if (sourceSelect) sourceSelect.value = "auto";
@@ -729,6 +802,7 @@ void (async () => {
   if (textTargetSelect) {
     textTargetSelect.value = selectHasValue(textTargetSelect, stored.targetLanguage) ? stored.targetLanguage : resolvedTarget;
   }
+  popovers.syncAll();
 
   setMode(stored.displayMode);
   globalAutoEnabled = stored.autoTranslateEnabled;

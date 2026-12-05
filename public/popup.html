@@ -15,8 +15,8 @@
           <h1>PageLingo</h1>
         </div>
         <div class="header-actions">
-          <button id="open-reader" class="settings-button" type="button" title="打开文档 / PDF 阅读器">文档/PDF</button>
-          <button id="settings" class="settings-button" type="button" aria-label="打开设置">设置</button>
+          <button id="open-reader" class="settings-button" type="button" title="打开文档 / PDF 阅读器"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.2 2.2h5l3.1 3.1v8.5a1 1 0 0 1-1 1H4.2a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M9 2.3v3.1h3.1M5.5 8.5h5M5.5 11.2h3.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg><span>文档/PDF</span></button>
+          <button id="settings" class="settings-button" type="button" aria-label="打开设置"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.2v1.3m0 9v1.3M2.2 8h1.3m9 0h1.3M3.9 3.9l.95.95m6.3 6.3.95.95m0-8.2-.95.95m-6.3 6.3-.95.95" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span>设置</span></button>
         </div>
       </header>
 
@@ -35,30 +35,51 @@
         </div>
 
         <section class="language-pair" aria-label="翻译语言">
-          <label class="language-box">
-            <span>原文</span>
-            <select id="source-language">
+          <div class="language-card">
+            <select id="source-language" aria-label="原文语言">
               <option value="auto">自动检测</option>
               <option value="en">English</option>
             </select>
-          </label>
-          <div class="arrow" aria-hidden="true">→</div>
-          <label class="language-box">
-            <span>译文</span>
-            <select id="target-language">
+            <button id="source-language-trigger" class="language-card-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" hidden>
+              <span class="language-card-kicker">原文</span>
+              <span class="language-card-value-row">
+                <span class="pl-trigger-label">自动检测</span>
+                <svg class="pl-chevron" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.2 6.2L8 10l3.8-3.8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+            </button>
+          </div>
+          <div class="arrow" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3.5 8h9m0 0L9.2 4.8M12.5 8l-3.3 3.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <div class="language-card">
+            <select id="target-language" aria-label="译文语言">
               <option value="zh-Hans">简体中文</option>
             </select>
-          </label>
+            <button id="target-language-trigger" class="language-card-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" hidden>
+              <span class="language-card-kicker">译文</span>
+              <span class="language-card-value-row">
+                <span class="pl-trigger-label">简体中文</span>
+                <svg class="pl-chevron" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.2 6.2L8 10l3.8-3.8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+            </button>
+          </div>
         </section>
 
-        <label class="engine-row" for="active-engine">
-          <span>翻译引擎</span>
+        <div class="engine-row">
+          <span class="engine-row-kicker">翻译引擎</span>
           <select id="active-engine" aria-label="选择翻译引擎">
             <option value="firefox-local">Firefox 本地翻译</option>
             <option value="builtin-microsoft-free">微软翻译</option>
             <option value="builtin-google-free">Google 翻译</option>
           </select>
-        </label>
+          <button id="active-engine-trigger" class="engine-row-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" hidden>
+            <span class="engine-trigger-kicker">翻译引擎</span>
+            <span class="engine-trigger-right">
+              <span class="pl-trigger-label">Firefox 本地翻译</span>
+              <svg class="pl-chevron" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.2 6.2L8 10l3.8-3.8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+          </button>
+        </div>
 
         <div class="display-switch" aria-label="显示模式">
           <button type="button" data-display-mode="translation">仅译文</button>
@@ -87,23 +108,38 @@
       <section id="popup-panel-text" class="popup-panel" role="tabpanel" aria-labelledby="tab-text" hidden>
         <div class="text-translate-card" aria-label="文本翻译">
           <div class="text-translate-bar">
-            <select id="text-source-language" aria-label="文本原文语言">
-              <option value="auto">自动检测</option>
-              <option value="en">English</option>
-            </select>
-            <button id="text-swap-language" class="text-swap-button" type="button" title="交换语言" aria-label="交换原文和译文语言">⇄</button>
-            <select id="text-target-language" aria-label="文本译文语言">
-              <option value="zh-Hans">简体中文</option>
-            </select>
+            <div class="text-lang-slot">
+              <select id="text-source-language" aria-label="文本原文语言">
+                <option value="auto">自动检测</option>
+                <option value="en">English</option>
+              </select>
+              <button id="text-source-language-trigger" class="text-lang-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" hidden>
+                <span class="pl-trigger-label">自动检测</span>
+                <svg class="pl-chevron" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.2 6.2L8 10l3.8-3.8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+            <button id="text-swap-language" class="text-swap-button" type="button" title="交换语言" aria-label="交换原文和译文语言"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 5.5h10m0 0L10.3 3M13 5.5L10.3 8M13 10.5H3m0 0L5.7 8M3 10.5L5.7 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <div class="text-lang-slot">
+              <select id="text-target-language" aria-label="文本译文语言">
+                <option value="zh-Hans">简体中文</option>
+              </select>
+              <button id="text-target-language-trigger" class="text-lang-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" hidden>
+                <span class="pl-trigger-label">简体中文</span>
+                <svg class="pl-chevron" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.2 6.2L8 10l3.8-3.8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
           </div>
           <div class="text-translate-body">
             <textarea id="text-translate-input" rows="4" placeholder="输入或粘贴要翻译的文本…（Enter 翻译，Shift+Enter 换行）"></textarea>
             <div class="text-translate-footer">
               <span id="text-translate-meta" class="text-translate-meta"></span>
               <div class="text-translate-actions">
-                <button id="text-translate-clear" class="text-ghost-button" type="button" hidden>清空</button>
-                <button id="text-translate-submit" class="text-submit-button" type="button">翻译 ↵</button>
+                <button id="text-translate-clear" class="text-ghost-button" type="button" hidden><svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 4.5l7 7m0-7l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>清空</span></button>
+                <button id="text-translate-submit" class="text-submit-button" type="button">翻译</button>
               </div>
+            </div>
+            <div id="text-input-resize-grip" class="text-resize-grip" title="上下拖动调整输入区高度（双击恢复默认）" aria-hidden="true">
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M10.5 3.5L3.5 10.5M10.5 7.5L7.5 10.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
             </div>
           </div>
           <div id="text-translate-result-wrap" class="text-translate-result-wrap" hidden>
@@ -111,22 +147,44 @@
             <div class="text-result-footer">
               <span id="text-translate-result-lang" class="text-translate-meta"></span>
               <div class="text-translate-actions">
-                <button id="text-translate-retry" class="text-ghost-button" type="button" title="跳过缓存重新翻译">重译</button>
-                <button id="text-translate-copy" class="text-ghost-button primary-ghost" type="button">复制</button>
+                <button id="text-translate-retry" class="text-ghost-button" type="button" title="跳过缓存重新翻译"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.35-3.42M13 3v2.5h-2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>重译</span></button>
+                <button id="text-translate-copy" class="text-ghost-button primary-ghost" type="button"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5.5" y="5.5" width="7.5" height="8" rx="1.6" stroke="currentColor" stroke-width="1.45"/><path d="M3.5 10.5H3a1.2 1.2 0 0 1-1.2-1.2V3.2A1.2 1.2 0 0 1 3 2h5.8A1.2 1.2 0 0 1 10 3.2v.6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/></svg><span class="text-copy-label">复制</span></button>
               </div>
+            </div>
+            <div id="text-result-resize-grip" class="text-resize-grip" title="上下拖动调整译文区高度（双击恢复默认）" aria-hidden="true">
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M10.5 3.5L3.5 10.5M10.5 7.5L7.5 10.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
             </div>
           </div>
         </div>
-        <label class="engine-row text-engine-row" for="text-active-engine">
-          <span>翻译引擎</span>
-          <select id="text-active-engine" aria-label="选择文本翻译引擎">
-            <option value="firefox-local">Firefox 本地翻译</option>
-            <option value="builtin-microsoft-free">微软翻译</option>
-            <option value="builtin-google-free">Google 翻译</option>
-          </select>
-        </label>
+        <div class="text-engine-bar">
+          <span class="text-engine-kicker">翻译引擎</span>
+          <div class="text-engine-slot">
+            <select id="text-active-engine" aria-label="选择文本翻译引擎">
+              <option value="firefox-local">Firefox 本地翻译</option>
+              <option value="builtin-microsoft-free">微软翻译</option>
+              <option value="builtin-google-free">Google 翻译</option>
+            </select>
+            <button id="text-active-engine-trigger" class="text-engine-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" hidden>
+              <span class="pl-trigger-label">Firefox 本地翻译</span>
+              <svg class="pl-chevron" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.2 6.2L8 10l3.8-3.8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
+        </div>
       </section>
     </main>
+
+    <div id="popup-lang-popover" class="pl-popover" role="dialog" aria-label="选择语言" hidden>
+      <div class="pl-popover-search-row">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.8" stroke="currentColor" stroke-width="1.5"/><path d="M11 11l2.8 2.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <input id="popup-lang-search" type="text" autocomplete="off" spellcheck="false" placeholder="搜索语言（中文 / English / ja）…" />
+      </div>
+      <div id="popup-lang-list" class="pl-popover-list" role="listbox"></div>
+    </div>
+
+    <div id="popup-engine-popover" class="pl-popover pl-engine-popover" role="dialog" aria-label="选择翻译引擎" hidden>
+      <div id="popup-engine-list" class="pl-engine-popover-list" role="listbox"></div>
+    </div>
+
     <script src="builtin-glossary.js"></script>
     <script src="popup.js"></script>
   </body>

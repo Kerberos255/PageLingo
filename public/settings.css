@@ -81,8 +81,26 @@ select, input[type=text], input[type=password], input[type=search], textarea {
   min-width: 0;
   padding: 8px 10px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--panel);
+  transition: border-color 140ms ease, background 140ms ease;
+}
+select {
+  appearance: none;
+  padding-right: 30px;
+  cursor: pointer;
+  background-image: url("icons/chevron-down-light.svg");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+select:hover {
+  border-color: color-mix(in srgb, var(--text) 24%, var(--line));
+  background-color: var(--panel-soft);
+}
+@media (prefers-color-scheme: dark) {
+  select {
+    background-image: url("icons/chevron-down-dark.svg");
+  }
 }
 select:focus, input:focus, textarea:focus { border-color: var(--accent); }
 textarea { resize: vertical; min-height: 76px; line-height: 1.5; }

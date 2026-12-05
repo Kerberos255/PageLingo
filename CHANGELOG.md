@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.1 — 2026-12-05
+
+### Improved
+
+- **Popup UI redesign (`public/popup.html`, `public/popup.css`, `src/popup-ui.ts`, `src/popup.ts`)**:
+  - Replaced oversized OS native language and engine `<select>` popups inside the extension popup with a compact, theme-matched **searchable 2-column language picker** (common languages pinned at top, live search by Chinese/English/BCP-47 code, offline-cached green dot indicators, keyboard navigation, and bounded height so menus never overflow the popup frame) plus a refined upward/downward engine picker with `离线`/`在线`/`API` badges.
+  - Replaced coarse native dropdown arrows across Popup and Settings (`public/settings.css`) with consistent fine-line SVG chevrons that rotate smoothly on expand.
+  - Added cohesive tactile hover highlights (`140ms` surface lift + border brightening) across every interactive module in the popup (language cards, engine bar, tabs, display mode switch, action buttons, site auto-translate card, and text translation toolbar).
+  - Upgraded the Text Translation tab with unified `30px` button heights, icon+text borderless secondary actions (`清空`/`重译`/`复制` with `✓ 已复制` state), clean `翻译` submit label, elevated result surface with a dedicated bottom tool strip, character count hint, and **vertical-only bottom-right diagonal resize grips** bounded within the 580 px popup ceiling (no outer scrollbar, automatically resetting to compact default heights whenever the popup reopens).
+
 ## 1.2.0 — 2026-12-05
 
 ### Added
