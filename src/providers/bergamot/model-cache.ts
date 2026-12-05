@@ -1,4 +1,5 @@
 import { decompress as decompressZstd } from "fzstd";
+import { notifyLanguagePackCatalogChanged } from "../../shared/initial-language-pack";
 import type { BergamotModelAsset, BergamotModelPair } from "./model-manifest";
 import type { WorkerModelBundle, WorkerModelFile } from "./protocol";
 
@@ -101,6 +102,7 @@ export async function loadModelAsset(
 }
 
 export async function loadModelPair(pair: BergamotModelPair): Promise<WorkerModelBundle> {
+  const announceInstall = !await isModelPairCached(pair);
   const files: WorkerModelFile[] = await Promise.all(
     pair.assets.map(async (asset) => ({
       type: asset.type,
@@ -108,6 +110,9 @@ export async function loadModelPair(pair: BergamotModelPair): Promise<WorkerMode
       buffer: await loadModelAsset(asset),
     })),
   );
+  if (announceInstall) {
+    notifyLanguagePackCatalogChanged();
+  }
   return {
     sourceLanguage: pair.sourceLanguage,
     targetLanguage: pair.targetLanguage,

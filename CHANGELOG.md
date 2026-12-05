@@ -12,6 +12,8 @@
   - Added zero-dependency drag-and-drop / file-picker glossary import supporting `.txt`, `.csv`, `.tsv`, and Excel `.xlsx` (reusing the built-in ZIP reader, automatic header detection, BOM handling, and deduplicating merge) plus `.txt` and UTF-8 BOM `.csv` export.
 - **Unified bilingual extension metadata (`public/_locales/`)**:
   - Added `en` (`PageLingo - Offline Web, PDF & Image`) and `zh_CN` (`PageLingo - 本地离线网页、PDF与图片翻译`) locale files with localized descriptions and shortcut labels shared across Firefox and Microsoft Edge.
+- **Default `en → zh-Hans` offline language pack pre-download on fresh install**:
+  - Fresh installs on both Firefox and Microsoft Edge now automatically pre-download the forward English → Simplified Chinese (`en → zh-Hans`) offline pack in the background with event-page keepalive, startup retry if installed offline, live download status in Settings, and a delete button on partial packs (respecting manual deletion so removed packs are never re-downloaded).
 - **In-place external engine editing & Popup Text-tab engine selector**:
   - Existing external engines can now be edited in-place without deleting and recreating them (leaving API Key blank safely preserves the stored key for save, connection test, and model listing).
   - Added an engine switcher directly to the Popup Text Translation tab.

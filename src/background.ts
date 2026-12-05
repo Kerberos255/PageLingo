@@ -53,6 +53,13 @@ import {
 } from "./shared/translation-engine-settings";
 import { keepEventPageAlive } from "./shared/event-page-keepalive";
 import { fetchBoundedBytes, resolveSubtitleFetchPolicy } from "./shared/bounded-fetch";
+import {
+  DEFAULT_PREINSTALL_LANGUAGE,
+  INITIAL_DEFAULT_PACK_KEY,
+  choosePreferredTargetLanguage,
+  isInitialPackSettled,
+  notifyLanguagePackCatalogChanged,
+} from "./shared/initial-language-pack";
 
 const bergamot = new BergamotClient();
 const externalCache = new ExternalTranslationCache();
@@ -60,6 +67,8 @@ const MODEL_UPDATE_ALARM = "pagelingo-model-updates";
 const MODEL_UPDATE_INTERVAL_MINUTES = 24 * 60;
 let overridesPromise = loadModelOverrides();
 let updateStatePromise = loadModelUpdateState();
+let initialPackRun: Promise<void> | null = null;
+let initialPackDownloadingLanguage: string | null = null;
 let updateRun: Promise<ModelUpdateState> | null = null;
 let translationEngineStatePromise = loadTranslationEngineState();
 
@@ -430,16 +439,8 @@ async function languageCatalog() {
     packs,
     updateCheckedAt: updateState.checkedAt,
     updateCount: Object.keys(updateState.available).length,
+    downloadingLanguages: initialPackDownloadingLanguage ? [initialPackDownloadingLanguage] : [],
   };
-}
-
-function choosePreferredTarget(candidates: readonly string[]): string {
-  const supported = new Set(listTargetLanguages());
-  for (const candidate of candidates) {
-    const normalized = normalizeDetectedLanguage(candidate);
-    if (normalized && supported.has(normalized)) return normalized;
-  }
-  return supported.has("zh-Hans") ? "zh-Hans" : "en";
 }
 
 async function installLatestPair(current: BergamotModelPair): Promise<BergamotModelPair> {
@@ -462,6 +463,38 @@ async function installLatestPair(current: BergamotModelPair): Promise<BergamotMo
   return selected;
 }
 
+async function ensureInitialLanguagePack(): Promise<void> {
+  if (initialPackRun) return initialPackRun;
+  initialPackRun = (async () => {
+    const stored = await browser.storage.local.get(INITIAL_DEFAULT_PACK_KEY).catch(() => ({} as Record<string, unknown>));
+    if (isInitialPackSettled(stored[INITIAL_DEFAULT_PACK_KEY])) return;
+
+    const overrides = await currentOverrides();
+    const defaultPair = effectivePair("en", DEFAULT_PREINSTALL_LANGUAGE, overrides);
+    if (!defaultPair) return;
+
+    if (await isModelPairCached(defaultPair)) {
+      await browser.storage.local.set({ [INITIAL_DEFAULT_PACK_KEY]: "done" }).catch(() => {});
+      return;
+    }
+
+    initialPackDownloadingLanguage = DEFAULT_PREINSTALL_LANGUAGE;
+    notifyLanguagePackCatalogChanged();
+    try {
+      await keepEventPageAlive(installLatestPair(defaultPair), "initial-language-pack");
+      await browser.storage.local.set({ [INITIAL_DEFAULT_PACK_KEY]: "done" }).catch(() => {});
+    } catch (error) {
+      console.warn("[PageLingo] Initial language pack download failed", error);
+    } finally {
+      initialPackDownloadingLanguage = null;
+      notifyLanguagePackCatalogChanged();
+    }
+  })().finally(() => {
+    initialPackRun = null;
+  });
+  return initialPackRun;
+}
+
 async function initializeFirstInstall(): Promise<void> {
   const uiLanguage = browser.i18n.getUILanguage();
   let accepted: string[] = [];
@@ -470,18 +503,9 @@ async function initializeFirstInstall(): Promise<void> {
   } catch {
     accepted = [];
   }
-  const targetLanguage = choosePreferredTarget([...accepted, uiLanguage]);
+  const targetLanguage = choosePreferredTargetLanguage([uiLanguage, ...accepted], listTargetLanguages());
   await browser.storage.local.set({ targetLanguage });
-
-  if (targetLanguage === "en") return;
-  const overrides = await currentOverrides();
-  const defaultPair = effectivePair("en", targetLanguage, overrides);
-  if (!defaultPair) return;
-  try {
-    await installLatestPair(defaultPair);
-  } catch (error) {
-    console.warn("[PageLingo] Initial language pack download failed", error);
-  }
+  await ensureInitialLanguagePack();
 }
 
 async function installedPairKeys(overrides: ModelCatalogOverrides): Promise<string[]> {
@@ -601,6 +625,7 @@ browser.runtime.onInstalled.addListener((details) => {
 browser.runtime.onStartup.addListener(() => {
   void syncModelUpdateAlarm();
   void maybeRunStartupUpdate();
+  void ensureInitialLanguagePack();
 });
 
 browser.alarms.onAlarm.addListener((alarm) => {
@@ -859,6 +884,10 @@ browser.runtime.onMessage.addListener(async (message: RuntimeMessage, sender) =>
       await keepEventPageAlive((async () => {
         for (const pair of pairs) if (!await isModelPairCached(pair)) await installLatestPair(pair);
       })(), "download-language-pack");
+      if (language === DEFAULT_PREINSTALL_LANGUAGE) {
+        await browser.storage.local.set({ [INITIAL_DEFAULT_PACK_KEY]: "done" }).catch(() => {});
+      }
+      notifyLanguagePackCatalogChanged();
       return { ok: true, pack: await packInfo(language) };
     }
 
@@ -868,6 +897,10 @@ browser.runtime.onMessage.addListener(async (message: RuntimeMessage, sender) =>
       const overrides = await currentOverrides();
       for (const pair of modelPairsForLanguage(language, overrides)) await deleteModelPair(pair);
       bergamot.reset();
+      if (language === DEFAULT_PREINSTALL_LANGUAGE) {
+        await browser.storage.local.set({ [INITIAL_DEFAULT_PACK_KEY]: "dismissed" }).catch(() => {});
+      }
+      notifyLanguagePackCatalogChanged();
       return { ok: true, pack: await packInfo(language) };
     }
 
