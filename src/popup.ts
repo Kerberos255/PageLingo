@@ -1,3 +1,4 @@
+import { isEdgeEdition, localTranslationEngineLabel } from "./shared/edition";
 import {
   isSiteListed,
   languageLabel,
@@ -35,6 +36,8 @@ import {
 } from "./popup-ui";
 
 const statusEl = document.querySelector<HTMLElement>("#status");
+const offlinePackHint = isEdgeEdition() ? document.querySelector<HTMLElement>("#offline-pack-hint") : null;
+let packHintCheck = 0;
 const translate = document.querySelector<HTMLButtonElement>("#translate");
 const restore = document.querySelector<HTMLButtonElement>("#restore");
 const settingsButton = document.querySelector<HTMLButtonElement>("#settings");
@@ -199,7 +202,7 @@ function populateEngineSelect(select: HTMLSelectElement | null): void {
   if (!select) return;
   select.replaceChildren();
   const builtins: Array<{ id: string; label: string }> = [
-    { id: LOCAL_TRANSLATION_ENGINE_ID, label: "Firefox 本地翻译" },
+    { id: LOCAL_TRANSLATION_ENGINE_ID, label: localTranslationEngineLabel },
     { id: BUILTIN_MICROSOFT_ENGINE_ID, label: "微软翻译" },
     { id: BUILTIN_GOOGLE_ENGINE_ID, label: "Google 翻译" },
   ];
@@ -356,7 +359,23 @@ async function routeSupported(source: string, target: string): Promise<{ support
   };
 }
 
+async function showOfflinePackHint(source: string, target: string, check: number): Promise<void> {
+  if (!offlinePackHint || activeEngineId !== LOCAL_TRANSLATION_ENGINE_ID) return;
+  try {
+    const result = await sendRuntimeMessage<{ ok?: boolean; ready?: boolean }>({
+      type: "is-translation-ready", sourceLanguage: source, targetLanguage: target,
+    });
+    if (check === packHintCheck && activeEngineId === LOCAL_TRANSLATION_ENGINE_ID) {
+      offlinePackHint.hidden = !(result?.ok === true && result.ready === false);
+    }
+  } catch {
+    // The hint is optional; translation remains available.
+  }
+}
+
 async function refreshLanguage(): Promise<void> {
+  const check = ++packHintCheck;
+  if (offlinePackHint) offlinePackHint.hidden = true;
   currentHostname = "";
   currentTabUrl = "";
   try {
@@ -374,10 +393,11 @@ async function refreshLanguage(): Promise<void> {
     const source = sourceSelect?.value === "auto" ? detectedCode : sourceSelect?.value;
     const target = targetSelect?.value;
     if (source && target && source !== target) {
-      const check = await routeSupported(source, target);
-      if (!check.supported) {
+      const route = await routeSupported(source, target);
+      if (check === packHintCheck && route.supported) void showOfflinePackHint(source, target, check);
+      if (!route.supported) {
         setStatus(
-          check.reason === "external-consent-required"
+          route.reason === "external-consent-required"
             ? "外部翻译引擎尚未授权数据权限，请在设置页授权后再试"
             : `暂不支持 ${languageLabel(source)} → ${languageLabel(target)}`,
           true,
@@ -428,6 +448,11 @@ async function send(type: "translate-page" | "restore-page"): Promise<void> {
     if (type === "translate-page") {
       pageTranslated = totalCount > 0 || pageTranslated;
       engineSwitchedSinceTranslate = false;
+      const source = sourceSelect?.value === "auto" ? detectedCode : sourceSelect?.value;
+      const target = targetSelect?.value;
+      if (offlinePackHint && !offlinePackHint.hidden && source && target) {
+        void showOfflinePackHint(source, target, ++packHintCheck);
+      }
     } else {
       pageTranslated = false;
       engineSwitchedSinceTranslate = false;

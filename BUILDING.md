@@ -48,3 +48,17 @@ The archive is written under `artifacts/` and `dist/` contains the exact unpacke
 ## AMO source submission
 
 For Mozilla review, submit the clean source tree including `package.json`, `package-lock.json`, `src/`, `public/`, `tools/`, `vendor/`, `tests/`, `BUILDING.md`, `AMO_REVIEW_NOTES.md`, and `THIRD_PARTY_NOTICES.md`. Do not include `node_modules/`, `dist/`, `artifacts/`, caches, browser profiles, or credentials.
+
+## Microsoft Edge
+
+Run `npm run build:edge` to create `dist-edge/` (Edge 148+). The Firefox build
+still writes to `dist/`. Edge uses the bundled local engine and pinned public
+Mozilla model exports. The Edge catalog matches the Firefox catalog by model
+checkpoint hash, but the official English-to-Simplified-Chinese export has its
+own lexical shortlist. The package validates the exact hashes and sizes of the
+public export. Edge's model pins update with the extension, not via Firefox
+Remote Settings. See `tools/update-edge-model-catalog.py`.
+
+The Edge CI checks the runnable files extracted from the same ZIP it uploads.
+Load the extracted directory from **edge://extensions → Developer mode →
+Load unpacked**. Do not upload the outer Actions artifact archive to the store.

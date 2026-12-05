@@ -2,6 +2,7 @@
 import { PageTranslator } from "./core/page-translator";
 import { RuntimeMessageProvider } from "./providers/runtime-message-provider";
 import { sendRuntimeMessage } from "./shared/runtime-message";
+import { isEdgeEdition } from "./shared/edition";
 import { isSiteListed, languageLabel, loadSettings, normalizeBilingualStyle, normalizeDetectedLanguage, normalizeDisplayMode } from "./shared/settings";
 import { buildBilingualRulesCss } from "./core/bilingual-style";
 import { applyTerminologyCorrectionsHtml, escapeHtml, parseTerminology, protectTerminologyHtml, restoreTerminologyHtml, sourceFingerprint, terminologyForText } from "./core/rich-segment";
@@ -22,6 +23,14 @@ import { parseHtmlDocument } from "./shared/html-parser";
 import { SelectionTranslatorController } from "./core/selection-popover";
 import { detectForeignLanguageFromSample, extractForeignTextSample, fragmentAlreadyInTargetScript } from "./shared/mixed-language";
 var translator = null;
+function publishEdgePageMenuState() {
+    if (isEdgeEdition() && window.top === window) {
+        void sendRuntimeMessage({ type: "edge-page-menu-state-changed" }).catch(() => {});
+    }
+}
+if (isEdgeEdition() && window.top === window) {
+    window.addEventListener("pageshow", publishEdgePageMenuState);
+}
 var selectionTranslator = new SelectionTranslatorController(document);
 selectionTranslator.attach();
 var imageOverlays = new Map();
@@ -312,6 +321,7 @@ async function translatePage(sourceLanguage, targetLanguage, expectedAutoGenerat
     }
     finally {
         if (navigationHold) releaseNavigationLayoutAfterPaint(navigationHold);
+        if (translator === pageTranslator) publishEdgePageMenuState();
     }
 }
 function normalizeAbsoluteUrl(value) {
@@ -909,6 +919,7 @@ function showPageToast(message, isError = false) {
 function restoreCurrentPage() {
     translator?.restore();
     translator = null;
+    publishEdgePageMenuState();
     selectionTranslator.closePopover();
     for (const el of Array.from(document.querySelectorAll('[data-pagelingo-selection-inline="true"]'))) el.remove();
     activeTranslationIsAutomatic = false;
@@ -1254,6 +1265,7 @@ function clearRouteRescanTimers() {
 function softResetForRoute() {
     translator?.restore();
     translator = null;
+    publishEdgePageMenuState();
     activeTranslationIsAutomatic = false;
     activeTranslationSourceLanguage = null;
     activeTranslationTargetLanguage = null;

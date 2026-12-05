@@ -1,5 +1,6 @@
 // Settings controller for the Video Subtitle section, including live style preview and engine selection.
 
+import { localTranslationEngineLabel } from "./shared/edition";
 import { requestExternalTranslationConsent } from "./shared/data-consent";
 import { sendRuntimeMessage } from "./shared/runtime-message";
 import { showOptionsToast } from "./options-toast";
@@ -198,7 +199,7 @@ async function refreshVideoSubtitleEngines(): Promise<void> {
   engineSelect.replaceChildren();
   const baseOptions: Array<{ value: string; label: string }> = [
     { value: "follow", label: "跟随当前网页引擎" },
-    { value: LOCAL_TRANSLATION_ENGINE_ID, label: "Firefox 本地翻译" },
+    { value: LOCAL_TRANSLATION_ENGINE_ID, label: localTranslationEngineLabel },
     { value: BUILTIN_MICROSOFT_ENGINE_ID, label: "微软翻译" },
     { value: BUILTIN_GOOGLE_ENGINE_ID, label: "Google 翻译" },
   ];

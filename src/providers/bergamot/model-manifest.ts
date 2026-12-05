@@ -8,7 +8,7 @@ export interface BergamotModelAsset {
   bytes: number;
   sha256: string;
   alignment: 64 | 256;
-  compression: "zstd";
+  compression: "zstd" | "gzip";
 }
 
 export interface BergamotModelPair {
