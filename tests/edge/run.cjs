@@ -173,9 +173,10 @@ async function expectForwardChinesePack(page) {
   const row = page.locator("#language-pack-list .pack-item").filter({
     has: page.getByText("简体中文", { exact: true }),
   });
-  await row.getByText("单向可用", { exact: true }).waitFor({ timeout: 20000 });
+  await row.getByText("单向可用", { exact: true }).waitFor({ timeout: 60000 });
   assert.match(await row.locator("small").innerText(), /^English → 简体中文 · /);
   assert.equal(await row.getByRole("button", { name: "下载反向", exact: true }).count(), 1);
+  assert.equal(await row.getByRole("button", { name: "删除", exact: true }).count(), 1);
   assert.equal(await page.locator('#language-pack-select option[value="zh-Hans"]').count(), 0);
 }
 
@@ -201,15 +202,16 @@ async function expectForwardChinesePack(page) {
   await settings.keyboard.press("Escape");
   report.engineSelectClickTarget = true;
   await settings.getByRole("link", { name: "语言包", exact: true }).click();
-  await settings.getByText("暂无已下载语言包", { exact: true }).waitFor({ timeout: 15000 });
-  assert.equal(await settings.locator('#language-pack-select option[value="zh-Hans"]').count(), 1);
   const settingsTimeOrigin = await settings.evaluate(() => performance.timeOrigin);
+  // Fresh install automatically pre-downloads English -> Simplified Chinese in the background.
+  await expectForwardChinesePack(settings);
 
   const fixture = await context.newPage();
   await fixture.goto(base + "/first");
   await fixture.waitForLoadState("domcontentloaded");
   await fixture.bringToFront();
-  await settings.evaluate(() => chrome.storage.local.set({ targetLanguage: "zh-Hans" }));
+  // Verify #offline-pack-hint appears for an uncached language route (en -> fr).
+  await settings.evaluate(() => chrome.storage.local.set({ targetLanguage: "fr" }));
   async function openPopupFixture() {
     const opened = context.waitForEvent("page");
     await settings.evaluate(url => chrome.tabs.create({ url, active: false }), origin + "/popup.html");
@@ -221,6 +223,7 @@ async function expectForwardChinesePack(page) {
   assert.equal(await prompt.innerText(), "首次翻译会自动下载语言包，需联网。");
   await coldPopup.screenshot({ path: path.join(evidence, "edge-first-local-translation-hint.png") });
   await coldPopup.close();
+  await settings.evaluate(() => chrome.storage.local.set({ targetLanguage: "zh-Hans" }));
   await expectNativePageMenu(fixture, "翻译本页", "before");
   const update = await sendToPage(settings, fixture.url(), {
     type:"translate-page", sourceLanguage:"en", targetLanguage:"zh-Hans",

@@ -1,6 +1,6 @@
-import { EDGE_LANGUAGE_PACK_CHANNEL, isEdgeEdition } from "../../shared/edition";
 import { readResponseBytesWithLimit } from "../../shared/bounded-fetch";
 import { decompress as decompressZstd } from "fzstd";
+import { notifyLanguagePackCatalogChanged } from "../../shared/initial-language-pack";
 import type { BergamotModelAsset, BergamotModelPair } from "./model-manifest";
 import type { WorkerModelBundle, WorkerModelFile } from "./protocol";
 
@@ -116,7 +116,7 @@ export async function loadModelAsset(
 }
 
 export async function loadModelPair(pair: BergamotModelPair): Promise<WorkerModelBundle> {
-  const announceInstall = isEdgeEdition() && !await isModelPairCached(pair);
+  const announceInstall = !await isModelPairCached(pair);
   const files: WorkerModelFile[] = await Promise.all(
     pair.assets.map(async (asset) => ({
       type: asset.type,
@@ -125,9 +125,7 @@ export async function loadModelPair(pair: BergamotModelPair): Promise<WorkerMode
     })),
   );
   if (announceInstall) {
-    const channel = new BroadcastChannel(EDGE_LANGUAGE_PACK_CHANNEL);
-    channel.postMessage(null);
-    channel.close();
+    notifyLanguagePackCatalogChanged();
   }
   return {
     sourceLanguage: pair.sourceLanguage,

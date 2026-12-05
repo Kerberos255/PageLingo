@@ -1,6 +1,7 @@
 import { loadSettings } from "./settings";
 import { sendFrameMessage } from "./main-frame-message";
 import { isEdgeEdition } from "./edition";
+import { INITIAL_DEFAULT_PACK_KEY, isInitialPackSettled } from "./initial-language-pack";
 
 const IMAGE_MENU_ID = "pagelingo-translate-image";
 const PAGE_MENU_ID = "pagelingo-translate-page";
@@ -226,6 +227,16 @@ export function initializeEdgeServiceWorkerControls(
       void browser.i18n.getAcceptLanguages().catch(() => []).then((accepted) =>
         dispatch("install", { locale: browser.i18n.getUILanguage(), accepted }));
     }
+  });
+  browser.runtime.onStartup.addListener(() => {
+    void browser.storage.local.get(INITIAL_DEFAULT_PACK_KEY)
+      .then((stored) => {
+        if (!isInitialPackSettled(stored[INITIAL_DEFAULT_PACK_KEY])) {
+          return dispatch("ensure-initial-pack");
+        }
+        return undefined;
+      })
+      .catch(() => undefined);
   });
   browser.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "local") return;

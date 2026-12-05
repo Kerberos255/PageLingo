@@ -1,4 +1,4 @@
-import { browserProduct, EDGE_LANGUAGE_PACK_CHANNEL, isEdgeEdition } from "./shared/edition";
+import { browserProduct } from "./shared/edition";
 import {
     createGlossaryId,
     glossaryEntriesToText,
@@ -35,6 +35,7 @@ import {
     mergeGlossaryEntries,
 } from "./shared/glossary-import";
 import { sendRuntimeMessage } from "./shared/runtime-message";
+import { LANGUAGE_PACK_CHANNEL } from "./shared/initial-language-pack";
 import { showOptionsToast } from "./options-toast";
 import { initializeTranslationEngines } from "./options-engines";
 import { initializeVideoSubtitleSettings } from "./options-video-subtitles";
@@ -73,6 +74,7 @@ interface LanguageCatalog {
     packs: LanguagePackInfo[];
     updateCheckedAt: number;
     updateCount: number;
+    downloadingLanguages?: string[];
 }
 
 interface ImageOcrProfileStatus {
@@ -188,6 +190,7 @@ let alwaysTranslateLanguages: string[] = [];
 let activeRuleManagerGroup: RuleGroupKey | null = null;
 let sourceLanguages: LanguageOption[] = [];
 let packs: LanguagePackInfo[] = [];
+let downloadingLanguages: string[] = [];
 let packRefreshPending = false;
 let packRefreshQueued = false;
 let packOperations = 0;
@@ -218,6 +221,7 @@ function formatCheckedAt(value: number): string {
 
 function applyCatalog(catalog: LanguageCatalog): void {
     packs = [...catalog.packs].sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
+    downloadingLanguages = Array.isArray(catalog.downloadingLanguages) ? [...catalog.downloadingLanguages] : [];
     sourceLanguages = [...catalog.sourceLanguages];
     fillSelect(neverLanguageSelect, sourceLanguages);
     fillSelect(alwaysLanguageSelect, sourceLanguages);
@@ -230,27 +234,42 @@ function applyCatalog(catalog: LanguageCatalog): void {
     renderPackPicker();
 }
 
-// The Edge offscreen translator can populate its model cache while settings is open.
-async function refreshVisibleEdgeLanguagePacks(modelInstalled = false): Promise<void> {
-    if (location.hash !== "#languages" || (!modelInstalled && document.hidden) || !packs.length) return;
-    if (packRefreshPending || packOperations > 0) {
-        packRefreshQueued ||= modelInstalled;
+async function refreshLanguageCatalogLive(fromChannel = false): Promise<void> {
+    if (!packs.length) {
+        packRefreshQueued ||= fromChannel;
         return;
     }
-    const previous = packs;
+    if (!fromChannel && document.hidden) return;
+    if (packRefreshPending || packOperations > 0) {
+        packRefreshQueued ||= fromChannel;
+        return;
+    }
+    const previousPacks = packs;
+    const previousDownloading = downloadingLanguages;
     packRefreshPending = true;
     try {
         const response = await sendRuntimeMessage<OptionsRuntimeResponse>({ type: "get-language-catalog" });
-        if (!response?.ok || !response.catalog || packs !== previous || packOperations > 0) return;
-        const next = [...response.catalog.packs].sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
-        if (JSON.stringify(next) === JSON.stringify(previous)) return;
+        if (!response?.ok || !response.catalog || packs !== previousPacks || packOperations > 0) return;
+        const nextPacks = [...response.catalog.packs].sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
+        const nextDownloading = Array.isArray(response.catalog.downloadingLanguages)
+            ? [...response.catalog.downloadingLanguages]
+            : [];
+        if (
+            JSON.stringify(nextPacks) === JSON.stringify(previousPacks)
+            && JSON.stringify(nextDownloading) === JSON.stringify(previousDownloading)
+        ) {
+            return;
+        }
         const selected = packSelect?.value;
-        packs = next;
+        packs = nextPacks;
+        downloadingLanguages = nextDownloading;
         renderPacks();
         renderPackPicker();
-        if (packSelect && selected && Array.from(packSelect.options).some((option) => option.value === selected)) packSelect.value = selected;
-    } catch (error) {
-        console.warn("[PageLingo] Could not refresh offline language packs", error);
+        if (packSelect && selected && Array.from(packSelect.options).some((option) => option.value === selected)) {
+            packSelect.value = selected;
+        }
+    } catch {
+        // Ignore transient background wake errors.
     } finally {
         packRefreshPending = false;
         flushLanguagePackRefresh();
@@ -258,9 +277,9 @@ async function refreshVisibleEdgeLanguagePacks(modelInstalled = false): Promise<
 }
 
 function flushLanguagePackRefresh(): void {
-    if (!packRefreshQueued || packRefreshPending || packOperations > 0) return;
+    if (!packRefreshQueued || packRefreshPending || packOperations > 0 || !packs.length) return;
     packRefreshQueued = false;
-    void refreshVisibleEdgeLanguagePacks(true);
+    void refreshLanguageCatalogLive(true);
 }
 
 function fillSelect(select: HTMLSelectElement | null, languages: readonly LanguageOption[]): void {
@@ -486,7 +505,7 @@ function renderPackPicker(): void {
     if (!packSelect || !downloadPackButton)
         return;
     downloadPackButton.textContent = "下载";
-    const available = packs.filter((pack) => !pack.installed && !pack.partial);
+    const available = packs.filter((pack) => !pack.installed && !pack.partial && !downloadingLanguages.includes(pack.language));
     packSelect.replaceChildren();
     for (const pack of available) {
         const option = document.createElement("option");
@@ -508,12 +527,31 @@ function renderPacks(): void {
         return;
     packList.replaceChildren();
     const installedPacks = packs.filter((pack) => pack.installed || pack.partial);
-    if (installedPacks.length === 0) {
+    const downloadingPacks = packs.filter((pack) => !pack.installed && !pack.partial && downloadingLanguages.includes(pack.language));
+    if (installedPacks.length === 0 && downloadingPacks.length === 0) {
         const empty = document.createElement("div");
         empty.className = "empty-state";
         empty.textContent = "暂无已下载语言包";
         packList.append(empty);
         return;
+    }
+    for (const pack of downloadingPacks) {
+        const row = document.createElement("div");
+        row.className = "pack-item";
+        const copy = document.createElement("div");
+        copy.className = "pack-copy";
+        const title = document.createElement("strong");
+        title.textContent = pack.label;
+        const detail = document.createElement("small");
+        detail.textContent = `English → ${pack.label} · 正在后台下载默认语言包…`;
+        copy.append(title, detail);
+        const state = document.createElement("span");
+        state.className = "pack-state partial";
+        state.textContent = "下载中…";
+        const actions = document.createElement("div");
+        actions.className = "pack-actions";
+        row.append(copy, state, actions);
+        packList.append(row);
     }
     for (const pack of installedPacks) {
         const row = document.createElement("div");
@@ -542,19 +580,30 @@ function renderPacks(): void {
             remove.type = "button";
             remove.className = "pack-action danger";
             remove.textContent = "删除";
-            remove.addEventListener("click", () => void changePack(pack, remove));
+            remove.addEventListener("click", () => void changePack(pack, remove, true));
             actions.append(update, remove);
+        }
+        else if (pack.partial) {
+            const downloadReverse = document.createElement("button");
+            downloadReverse.type = "button";
+            downloadReverse.className = "pack-action";
+            downloadReverse.textContent = "下载反向";
+            const route = packRouteLabel(pack.label, pack.directions.filter(direction => !direction.installed));
+            downloadReverse.title = `下载 ${route} · ${formatBytes(pack.totalBytes - pack.installedBytes)}`;
+            downloadReverse.addEventListener("click", () => void changePack(pack, downloadReverse, false));
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.className = "pack-action danger";
+            remove.textContent = "删除";
+            remove.addEventListener("click", () => void changePack(pack, remove, true));
+            actions.append(downloadReverse, remove);
         }
         else {
             const action = document.createElement("button");
             action.type = "button";
-            action.className = pack.installed ? "pack-action danger" : "pack-action";
-            action.textContent = pack.installed ? "删除" : "下载反向";
-            if (pack.partial) {
-                const route = packRouteLabel(pack.label, pack.directions.filter(direction => !direction.installed));
-                action.title = `下载 ${route} · ${formatBytes(pack.totalBytes - pack.installedBytes)}`;
-            }
-            action.addEventListener("click", () => void changePack(pack, action));
+            action.className = "pack-action danger";
+            action.textContent = "删除";
+            action.addEventListener("click", () => void changePack(pack, action, true));
             actions.append(action);
         }
         row.append(copy, state, actions);
@@ -562,8 +611,8 @@ function renderPacks(): void {
     }
 }
 
-async function changePack(pack: LanguagePackInfo, button: HTMLButtonElement): Promise<void> {
-    const deleting = pack.installed;
+async function changePack(pack: LanguagePackInfo, button: HTMLButtonElement, forceDeleting?: boolean): Promise<void> {
+    const deleting = typeof forceDeleting === "boolean" ? forceDeleting : pack.installed;
     if (deleting && !window.confirm(`确定要删除「${pack.label}」离线语言包吗？删除后需重新下载才能离线翻译该语言。`)) {
         return;
     }
@@ -1107,6 +1156,7 @@ async function initialize(): Promise<void> {
     alwaysTranslateLanguages = [...settings.alwaysTranslateLanguages];
     renderRuleLists();
     selectSettingsPage(location.hash.slice(1) || "translation");
+    flushLanguagePackRefresh();
     await Promise.all([refreshImageOcrStatus(), refreshTranslationCacheStatus(), refreshShortcutDisplay()]);
 }
 
@@ -1180,14 +1230,6 @@ for (const item of navItems) {
 }
 
 window.addEventListener("hashchange", () => selectSettingsPage(location.hash.slice(1) || "translation"));
-if (isEdgeEdition()) {
-    const refreshPacks = () => void refreshVisibleEdgeLanguagePacks();
-    const modelCacheChannel = new BroadcastChannel(EDGE_LANGUAGE_PACK_CHANNEL);
-    modelCacheChannel.addEventListener("message", () => void refreshVisibleEdgeLanguagePacks(true));
-    window.addEventListener("hashchange", refreshPacks);
-    window.addEventListener("focus", refreshPacks);
-    document.addEventListener("visibilitychange", refreshPacks);
-}
 
 if (autoToggle) {
     autoToggle.addEventListener("change", () => void saveAutoTranslateEnabled(autoToggle.checked).then(() => showSaved()));
@@ -1378,9 +1420,27 @@ browser.storage.onChanged.addListener((changes, areaName) => {
     }
 });
 
+if (typeof BroadcastChannel === "function") {
+    try {
+        const packChannel = new BroadcastChannel(LANGUAGE_PACK_CHANNEL);
+        packChannel.addEventListener("message", () => {
+            void refreshLanguageCatalogLive(true);
+        });
+    } catch {
+        // Ignore restricted contexts without BroadcastChannel.
+    }
+}
+
 window.addEventListener("focus", () => {
     void refreshTranslationCacheStatus();
     void refreshShortcutDisplay();
+    void refreshLanguageCatalogLive();
+});
+document.addEventListener("visibilitychange", () => {
+    void refreshLanguageCatalogLive();
+});
+window.addEventListener("hashchange", () => {
+    void refreshLanguageCatalogLive();
 });
 
 void initialize().catch((error) => showSaved(error instanceof Error ? error.message : String(error), 5000, true));
