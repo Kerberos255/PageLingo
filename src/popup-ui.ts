@@ -168,7 +168,7 @@ export interface PopupPopoverController {
   close(): void;
 }
 
-const MAX_POPUP_HEIGHT = 580;
+const MAX_POPUP_HEIGHT = 556;
 
 export function createPopupPopoverController(options: {
   bindings: PopupPopoverBinding[];
@@ -491,9 +491,9 @@ export interface BoundedTextResizeController {
   resetHeights(): void;
 }
 
-const DEFAULT_INPUT_HEIGHT = 104;
-const DEFAULT_RESULT_HEIGHT = 144;
-const AUTO_INPUT_MAX_HEIGHT = 132;
+const DEFAULT_INPUT_HEIGHT = 96;
+const DEFAULT_RESULT_HEIGHT = 134;
+const AUTO_INPUT_MAX_HEIGHT = 116;
 const MIN_INPUT_HEIGHT = 68;
 const MIN_RESULT_HEIGHT = 72;
 
