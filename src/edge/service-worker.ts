@@ -1,6 +1,5 @@
 import "./install-browser";
-import { initializeBrowserControls } from "../background";
-import { refreshEdgePageContextMenu } from "../image-translation/background-service";
+import { initializeEdgeServiceWorkerControls, refreshEdgePageContextMenu } from "../shared/browser-controls";
 import { edgeChrome, errorResponse, INTERNAL, listen, OFFSCREEN_URL } from "./platform";
 
 let creating: Promise<void> | undefined;
@@ -50,7 +49,7 @@ async function browserOperation(operation: string, args: any[]): Promise<unknown
   }
 }
 
-initializeBrowserControls(dispatch);
+initializeEdgeServiceWorkerControls(dispatch);
 listen((message, sender) => {
   if (sender.id !== edgeChrome.runtime.id) return;
   if (message?.bridge === INTERNAL) {

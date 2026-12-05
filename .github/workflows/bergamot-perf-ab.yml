@@ -11,13 +11,6 @@ on:
         description: "Candidate commit/ref (after inference optimizations)"
         required: true
         type: string
-  pull_request:
-    branches:
-      - main
-    paths:
-      - "src/**"
-      - "tests/**"
-      - ".github/workflows/bergamot-perf-ab.yml"
 
 permissions:
   contents: read

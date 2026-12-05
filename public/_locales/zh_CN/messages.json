@@ -1,0 +1,18 @@
+{
+  "extensionName": {
+    "message": "PageLingo - 本地离线网页、PDF与图片翻译",
+    "description": "扩展在浏览器管理页中的展示名称。"
+  },
+  "extensionShortName": {
+    "message": "PageLingo",
+    "description": "扩展简称。"
+  },
+  "extensionDescription": {
+    "message": "本地离线网页、PDF、EPUB 与图片翻译，保留原页面排版，也支持按需接入外部翻译引擎。",
+    "description": "扩展在浏览器管理页中的简介。"
+  },
+  "commandToggleTranslation": {
+    "message": "翻译当前页面 / 恢复原文",
+    "description": "一键翻译当前网页或恢复原文的快捷键说明。"
+  }
+}

@@ -102,14 +102,9 @@ if (edge) {
   manifest.permissions = [...manifest.permissions.filter((permission) => permission !== "alarms"), "offscreen"];
   manifest.minimum_chrome_version = "148";
   manifest.message_serialization = "structured_clone";
-  manifest.default_locale = "en";
-  manifest.name = "__MSG_extensionName__";
-  manifest.description = "__MSG_extensionDescription__";
-  manifest.action = { ...manifest.action, default_title: "__MSG_extensionName__" };
   manifest.icons = { ...manifest.icons, "128": "icons/pagelingo-128.png" };
   manifest.background = { service_worker: "edge-background.js" };
   await writeFile(filepath("manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
-  await cp("src/edge/locales", filepath("_locales"), { recursive: true });
   for (const file of ["settings.html", "popup.html"]) {
     const html = await readFile(filepath(file), "utf8");
     const editionHtml = html
@@ -121,7 +116,7 @@ if (edge) {
         '<div class="setting-row active-engine-row"><div class="active-engine-copy"><strong id="active-engine-title">当前引擎</strong><small id="active-engine-info">')
       .replaceAll('</small></label><div class="active-engine-controls"><select id="active-engine-select"',
         '</small></div><div class="active-engine-controls"><select id="active-engine-select" aria-labelledby="active-engine-title" aria-describedby="active-engine-info"')
-      .replaceAll("本地引擎在 Firefox 内翻译。选择微软 / Google 翻译或外部 API 引擎时，待译文字会发送给对应服务。",
+      .replaceAll("本地引擎完全在浏览器内离线翻译。选择微软 / Google 翻译或外部翻译引擎时，待译文字会发送给对应服务。",
         "PageLingo 在本机离线翻译，不发送待译文字。<br>使用微软、Google 或外部 API 时，文字会发给对应服务。")
       .replaceAll("Firefox", "Edge");
     await writeFile(filepath(file), editionHtml

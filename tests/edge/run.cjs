@@ -130,7 +130,7 @@ async function install(page) {
   saveDesktop("chooser-after");
   const openError = await open;
   if (openError) throw openError;
-  await page.getByText("PageLingo", {exact: true}).first().waitFor({timeout: 20000});
+  await page.getByText(/^PageLingo\b/).first().waitFor({timeout: 20000});
   await page.screenshot({ path: path.join(evidence, "edge-extension.png") });
 }
 
@@ -221,7 +221,7 @@ async function expectForwardChinesePack(page) {
   assert.equal(await prompt.innerText(), "首次翻译会自动下载语言包，需联网。");
   await coldPopup.screenshot({ path: path.join(evidence, "edge-first-local-translation-hint.png") });
   await coldPopup.close();
-  await expectNativePageMenu(fixture, "翻译文字", "before");
+  await expectNativePageMenu(fixture, "翻译本页", "before");
   const update = await sendToPage(settings, fixture.url(), {
     type:"translate-page", sourceLanguage:"en", targetLanguage:"zh-Hans",
   });
@@ -259,11 +259,11 @@ async function expectForwardChinesePack(page) {
   await expectNativePageMenu(fixture, "显示原文", "translated");
   const untranslated = await context.newPage();
   await untranslated.goto(base + "/offline");
-  await expectNativePageMenu(untranslated, "翻译文字", "other-tab");
+  await expectNativePageMenu(untranslated, "翻译本页", "other-tab");
   await expectNativePageMenu(fixture, "显示原文", "return-to-translated-tab");
   assert.equal((await sendToPage(settings, fixture.url(), {type:"restore-page"}))?.ok, true);
   await fixture.waitForFunction(() => /^The library opens/.test(document.querySelector("p")?.textContent ?? ""));
-  await expectNativePageMenu(fixture, "翻译文字", "restored");
+  await expectNativePageMenu(fixture, "翻译本页", "restored");
   await untranslated.close();
   report.nativePageMenu = true;
 

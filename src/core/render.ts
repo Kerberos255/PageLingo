@@ -12,7 +12,6 @@ function setOrRemove(element, name, value) {
     else
         element.setAttribute(name, value);
 }
-var LINK_TRANSPORT_PREFIX = "https://pagelingo.invalid/__link/";
 function transportLinkId(anchor) {
     const dataId = anchor.getAttribute("data-flt-link-id");
     if (dataId && /^\d+$/.test(dataId)) return Number.parseInt(dataId, 10);
@@ -181,7 +180,6 @@ function rawTextMatch(value, label) {
     if (!firstMap || !lastMap) return null;
     return { start: firstMap.start, end: lastMap.end };
 }
-var LINK_OPEN_QUOTES = /^[\s\u00a0]*[“‘「『《〈«‹"']+/u;
 var LINK_CLOSE_QUOTES = /^[\s\u00a0]*[”’」』》〉»›"']+/u;
 var LINK_OPEN_QUOTES_END = /[“‘「『《〈«‹"']+[\s\u00a0]*$/u;
 function sourceHasAdjacentQuote(source, side) {
@@ -192,15 +190,6 @@ function sourceHasAdjacentQuote(source, side) {
 function stripIntroducedLinkQuotes(value, source, side) {
     if (sourceHasAdjacentQuote(source, side)) return value;
     return side === "before" ? value.replace(LINK_OPEN_QUOTES_END, "") : value.replace(LINK_CLOSE_QUOTES, "");
-}
-function edgeTextNode(node, side) {
-    if (node instanceof Text) return node;
-    if (!(node instanceof Element) || node.tagName === "A") return null;
-    const walker = node.ownerDocument.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-    const texts = [];
-    let current = walker.nextNode();
-    while (current) { texts.push(current); current = walker.nextNode(); }
-    return side === "before" ? (texts.at(-1) ?? null) : (texts[0] ?? null);
 }
 function adjacentTextNode(anchor, side) {
     let root = anchor;
@@ -692,8 +681,16 @@ const COPIED_SOURCE_LAYOUT_PROPERTIES = [
     "text-underline-offset",
     "margin-inline-start", "margin-inline-end", "padding-inline-start", "padding-inline-end",
 ];
-export function captureSourceLayout(root) {
-    const computed = root.ownerDocument.defaultView?.getComputedStyle(root);
+export function captureSourceLayout(root, styleCache = undefined) {
+    const view = root.ownerDocument.defaultView;
+    const readStyle = (el) => {
+        if (!el || !view) return null;
+        if (styleCache?.has(el)) return styleCache.get(el);
+        const s = view.getComputedStyle(el);
+        styleCache?.set(el, s);
+        return s;
+    };
+    const computed = readStyle(root);
     if (!computed)
         return null;
     const props = [];
@@ -702,11 +699,13 @@ export function captureSourceLayout(root) {
         const value = computed.getPropertyValue(property);
         if (value) props.push([property, value]);
     }
+    const parentStyle = root.parentElement ? readStyle(root.parentElement) : null;
     return {
         display: computed.display ?? "",
         whiteSpace: computed.whiteSpace ?? "",
         fontSize: computed.fontSize ?? "",
         lineHeight: computed.lineHeight ?? "",
+        parentDisplay: parentStyle?.display ?? "",
         props,
     };
 }
@@ -777,9 +776,9 @@ export function mountTranslation(
         node.style.removeProperty("margin-inline-end");
         node.style.removeProperty("padding-inline-start");
         node.style.removeProperty("padding-inline-end");
-        const parentDisplay = root.parentElement
+        const parentDisplay = layout?.parentDisplay ?? (root.parentElement
             ? (root.ownerDocument.defaultView?.getComputedStyle(root.parentElement)?.display ?? "")
-            : "";
+            : "");
         if (parentDisplay === "flex" || parentDisplay === "inline-flex") {
             node.style.setProperty(bilingualOrder === "translation-top" ? "margin-inline-end" : "margin-inline-start", "0.35em", "important");
         }

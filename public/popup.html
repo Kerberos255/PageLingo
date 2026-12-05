@@ -29,7 +29,7 @@
         <div id="pdf-open-banner" class="pdf-banner" hidden>
           <div class="pdf-banner-copy">
             <strong>检测到 PDF 文档</strong>
-            <small>Firefox 限制扩展直接修改内置 PDF 页，请在阅读器中打开并保留公式翻译</small>
+            <small>浏览器限制扩展直接修改内置 PDF 页，请在阅读器中打开并保留公式翻译</small>
           </div>
           <button id="open-current-pdf" type="button" class="pdf-banner-btn">打开翻译</button>
         </div>
@@ -119,10 +119,14 @@
             </div>
           </div>
         </div>
-        <div class="text-engine-foot">
-          <span>当前引擎：</span>
-          <strong id="text-engine-label">Firefox 本地翻译</strong>
-        </div>
+        <label class="engine-row text-engine-row" for="text-active-engine">
+          <span>翻译引擎</span>
+          <select id="text-active-engine" aria-label="选择文本翻译引擎">
+            <option value="firefox-local">Firefox 本地翻译</option>
+            <option value="builtin-microsoft-free">微软翻译</option>
+            <option value="builtin-google-free">Google 翻译</option>
+          </select>
+        </label>
       </section>
     </main>
     <script src="builtin-glossary.js"></script>

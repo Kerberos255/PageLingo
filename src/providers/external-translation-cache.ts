@@ -158,7 +158,22 @@ export class ExternalTranslationCache {
   set(key: string, html: string): void {
     this.setMemory(key, html);
     if (!this.#durableEnabled) return;
-    void this.#idbPut({ key, html, updatedAt: Date.now() });
+    void this.#idbPutMany([{ key, html, updatedAt: Date.now() }]);
+  }
+
+  setMany(entries: ReadonlyArray<{ key: string; html: string }>): void {
+    if (entries.length === 0) return;
+    const now = Date.now();
+    const records: StoredCacheRecord[] = [];
+    for (const entry of entries) {
+      this.setMemory(entry.key, entry.html);
+      if (this.#durableEnabled) {
+        records.push({ key: entry.key, html: entry.html, updatedAt: now });
+      }
+    }
+    if (records.length > 0) {
+      void this.#idbPutMany(records);
+    }
   }
 
   getInFlight(key: string): Promise<string> | undefined {
@@ -252,19 +267,22 @@ export class ExternalTranslationCache {
     }
   }
 
-  async #idbPut(record: StoredCacheRecord): Promise<void> {
+  async #idbPutMany(records: readonly StoredCacheRecord[]): Promise<void> {
+    if (records.length === 0) return;
     const db = await this.#openDb();
     if (!db) return;
     try {
       await new Promise<void>((resolve) => {
         const tx = db.transaction(CACHE_DB_STORE, "readwrite");
-        tx.objectStore(CACHE_DB_STORE).put(record);
+        const store = tx.objectStore(CACHE_DB_STORE);
+        for (const record of records) store.put(record);
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
         tx.onabort = () => resolve();
       });
-      this.#writeCount += 1;
-      if (this.#writeCount % 250 === 0) void this.#pruneOldEntries(db);
+      const prevBucket = Math.floor(this.#writeCount / 250);
+      this.#writeCount += records.length;
+      if (Math.floor(this.#writeCount / 250) > prevBucket) void this.#pruneOldEntries(db);
     } catch {}
   }
 

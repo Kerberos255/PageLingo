@@ -536,38 +536,6 @@ function isFallbackLeafContainer(element) {
   if (element.querySelector(FALLBACK_STRUCTURAL_SELECTOR)) return false;
   return Boolean((element.textContent ?? "").trim());
 }
-var STRUCTURAL_LINK_SELECTOR = [
-  "svg", "img", "picture", "video", "canvas", "iframe", "button", "input", "select", "textarea",
-  "div", "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "table", "section",
-  "article", "header", "footer", "nav", "aside", "figure"
-].join(",");
-function isSimpleInlineContainer(element) {
-  if (element.tagName !== "A" && element.tagName !== "LABEL") return false;
-  if (!isFallbackLeafContainer(element)) return false;
-  if (element.querySelector(STRUCTURAL_LINK_SELECTOR)) return false;
-  const descendants = Array.from(element.querySelectorAll("*"));
-  if (descendants.length > 8) return false;
-  if (!(element.textContent ?? "").trim()) return false;
-  const view = element.ownerDocument.defaultView;
-  if (!view || isElementEffectivelyHidden(element)) return false;
-  const style = view.getComputedStyle(element);
-  const structuralDisplays = new Set(["flex", "inline-flex", "grid", "inline-grid", "table", "inline-table", "list-item", "flow-root"]);
-  if (structuralDisplays.has(style.display)) return false;
-  for (const child of descendants) {
-    const childDisplay = view.getComputedStyle(child).display;
-    if (["block", "flex", "inline-flex", "grid", "inline-grid", "table", "list-item", "flow-root"].includes(childDisplay)) return false;
-  }
-  if (style.display === "block") {
-    const px = (value) => Number.parseFloat(value) || 0;
-    const borderWidth = px(style.borderTopWidth) + px(style.borderRightWidth) + px(style.borderBottomWidth) + px(style.borderLeftWidth);
-    const padding = px(style.paddingTop) + px(style.paddingRight) + px(style.paddingBottom) + px(style.paddingLeft);
-    const background = style.backgroundColor;
-    const hasBackground = Boolean(background && background !== "transparent" && background !== "rgba(0, 0, 0, 0)");
-    const hasBoxDecoration = borderWidth > 0 || padding > 6 || hasBackground || (style.boxShadow && style.boxShadow !== "none");
-    if (hasBoxDecoration || descendants.length > 2) return false;
-  }
-  return true;
-}
 const CODE_WIDGET_INLINE_TAGS = new Set(["PRE", "CODE", "KBD", "SAMP", "VAR"]);
 const CODE_WIDGET_PROSE_CHILD_TAGS = new Set([
   "P", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "UL", "OL",

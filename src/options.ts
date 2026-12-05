@@ -9,6 +9,7 @@ import {
     saveAutoTranslateEnabled,
     saveBuiltinGlossaryEnabled,
     saveDisplayMode,
+    saveEnabledBuiltinDomains,
     saveGlossaryCollections,
     saveImageOcrProfileId,
     saveImageTranslationEnabled,
@@ -21,7 +22,20 @@ import {
     type GlossaryCollection,
     type ModelUpdatePolicy,
 } from "./shared/settings";
+import {
+    BUILTIN_DOMAIN_GLOSSARIES,
+    domainGlossaryEntryCount,
+    domainGlossaryToEntries,
+    type BuiltinDomainGlossary,
+} from "./shared/glossary-domains";
+import {
+    exportGlossaryAsCsv,
+    exportGlossaryAsTxt,
+    importGlossaryFile,
+    mergeGlossaryEntries,
+} from "./shared/glossary-import";
 import { sendRuntimeMessage } from "./shared/runtime-message";
+import { showOptionsToast } from "./options-toast";
 import { initializeTranslationEngines } from "./options-engines";
 import { initializeVideoSubtitleSettings } from "./options-video-subtitles";
 import { initializeBilingualStyleSettings } from "./options-bilingual-style";
@@ -95,9 +109,9 @@ type RuleGroupKey = "always-site" | "never-site" | "always-language" | "never-la
 const INLINE_RULE_CHIP_LIMIT = 12;
 
 const radios = Array.from(document.querySelectorAll<HTMLInputElement>('input[name="display-mode"]'));
-const status = document.querySelector<HTMLElement>("#save-status");
 const autoToggle = document.querySelector<HTMLInputElement>("#auto-translate-enabled");
 const selectionQuickButtonToggle = document.querySelector<HTMLInputElement>("#selection-quick-translate-button");
+const shortcutDisplay = document.querySelector<HTMLElement>("#shortcut-display");
 const targetSelect = document.querySelector<HTMLSelectElement>("#target-language");
 const neverSiteInput = document.querySelector<HTMLInputElement>("#never-site-input");
 const neverSiteAdd = document.querySelector<HTMLButtonElement>("#never-site-add");
@@ -135,16 +149,31 @@ const imageToggle = document.querySelector<HTMLInputElement>("#image-translation
 const imageOcrProfileSelect = document.querySelector<HTMLSelectElement>("#image-ocr-profile-select");
 const imageOcrProfileList = document.querySelector<HTMLElement>("#image-ocr-profile-list");
 const builtinGlossaryToggle = document.querySelector<HTMLInputElement>("#builtin-glossary-enabled");
+const glossaryDomainList = document.querySelector<HTMLElement>("#glossary-domain-list");
 const glossaryCollectionList = document.querySelector<HTMLElement>("#glossary-collection-list");
 const createGlossaryButton = document.querySelector<HTMLButtonElement>("#create-glossary");
 const glossaryEditor = document.querySelector<HTMLElement>("#glossary-editor");
 const glossaryEditorTitle = document.querySelector<HTMLElement>("#glossary-editor-title");
 const glossaryNameInput = document.querySelector<HTMLInputElement>("#glossary-name");
 const glossaryEntriesTextarea = document.querySelector<HTMLTextAreaElement>("#glossary-entries");
+const glossaryImportDropzone = document.querySelector<HTMLElement>("#glossary-import-dropzone");
+const glossaryImportPickButton = document.querySelector<HTMLButtonElement>("#glossary-import-pick");
+const glossaryImportFileInput = document.querySelector<HTMLInputElement>("#glossary-import-file");
+const exportGlossaryTxtButton = document.querySelector<HTMLButtonElement>("#export-glossary-txt");
+const exportGlossaryCsvButton = document.querySelector<HTMLButtonElement>("#export-glossary-csv");
 const saveGlossaryButton = document.querySelector<HTMLButtonElement>("#save-glossary");
 const cancelGlossaryButton = document.querySelector<HTMLButtonElement>("#cancel-glossary");
 const closeGlossaryEditorButton = document.querySelector<HTMLButtonElement>("#close-glossary-editor");
 const deleteGlossaryButton = document.querySelector<HTMLButtonElement>("#delete-glossary");
+const glossaryPreviewDialog = document.querySelector<HTMLDialogElement>("#glossary-preview-dialog");
+const glossaryPreviewTitle = document.querySelector<HTMLElement>("#glossary-preview-title");
+const glossaryPreviewCount = document.querySelector<HTMLElement>("#glossary-preview-count");
+const glossaryPreviewSearch = document.querySelector<HTMLInputElement>("#glossary-preview-search");
+const glossaryPreviewList = document.querySelector<HTMLElement>("#glossary-preview-list");
+const glossaryPreviewEmpty = document.querySelector<HTMLElement>("#glossary-preview-empty");
+const closeGlossaryPreviewButton = document.querySelector<HTMLButtonElement>("#close-glossary-preview");
+const doneGlossaryPreviewButton = document.querySelector<HTMLButtonElement>("#done-glossary-preview");
+const copyDomainAsCustomButton = document.querySelector<HTMLButtonElement>("#copy-domain-as-custom");
 const imageStatus = document.querySelector<HTMLElement>("#image-ocr-status");
 const imageOcrAction = document.querySelector<HTMLButtonElement>("#image-ocr-action");
 const translationCacheStatus = document.querySelector<HTMLElement>("#translation-cache-status");
@@ -163,22 +192,18 @@ let packRefreshPending = false;
 let packRefreshQueued = false;
 let packOperations = 0;
 let currentImageOcrStatus: ImageOcrStatus | undefined;
+let enabledBuiltinDomains: string[] = [];
 let glossaryCollections: GlossaryCollection[] = [];
 let editingGlossaryId: string | null = null;
+let previewingDomain: BuiltinDomainGlossary | null = null;
 
 function setChecked(mode: DisplayMode): void {
     for (const radio of radios)
         radio.checked = radio.value === mode;
 }
 
-function showSaved(message = "已保存", timeout = 1600): void {
-    if (!status)
-        return;
-    status.textContent = message;
-    window.setTimeout(() => {
-        if (status.textContent === message)
-            status.textContent = "";
-    }, timeout);
+function showSaved(message = "已保存", timeout = 1600, isError = false): void {
+    showOptionsToast(message, { timeout, tone: isError ? "error" : "info" });
 }
 
 function formatBytes(bytes: number): string {
@@ -538,9 +563,12 @@ function renderPacks(): void {
 }
 
 async function changePack(pack: LanguagePackInfo, button: HTMLButtonElement): Promise<void> {
+    const deleting = pack.installed;
+    if (deleting && !window.confirm(`确定要删除「${pack.label}」离线语言包吗？删除后需重新下载才能离线翻译该语言。`)) {
+        return;
+    }
     const actionLabel = button.textContent;
     button.disabled = true;
-    const deleting = pack.installed;
     button.textContent = deleting ? "删除中…" : "下载中…";
     showSaved(deleting ? `正在删除 ${pack.label}` : `正在下载 ${pack.label} · ${formatBytes(pack.totalBytes - pack.installedBytes)}`, 30_000);
     packOperations += 1;
@@ -556,7 +584,7 @@ async function changePack(pack: LanguagePackInfo, button: HTMLButtonElement): Pr
     catch (error) {
         button.disabled = false;
         button.textContent = actionLabel;
-        showSaved(error instanceof Error ? error.message : String(error), 5000);
+        showSaved(error instanceof Error ? error.message : String(error), 5000, true);
     }
     finally {
         packOperations -= 1;
@@ -572,14 +600,14 @@ async function updatePack(pack: LanguagePackInfo, button: HTMLButtonElement): Pr
     try {
         const response = await sendRuntimeMessage<OptionsRuntimeResponse>({ type: "update-language-pack", language: pack.language });
         if (!response?.ok || !response.catalog)
-            throw new Error(response?.error ?? "模型更新失败");
+            throw new Error(response?.error ?? "语言包更新失败");
         applyCatalog(response.catalog);
         showSaved(`${pack.label} 已更新`);
     }
     catch (error) {
         button.disabled = false;
         button.textContent = "更新";
-        showSaved(error instanceof Error ? error.message : String(error), 5000);
+        showSaved(error instanceof Error ? error.message : String(error), 5000, true);
     }
     finally {
         packOperations -= 1;
@@ -602,13 +630,135 @@ async function persistGlossaryCollections(message = "术语库已保存"): Promi
     showSaved(message);
 }
 
+function renderBuiltinDomainGlossaries(): void {
+    if (!glossaryDomainList) return;
+    glossaryDomainList.replaceChildren();
+    for (const domain of BUILTIN_DOMAIN_GLOSSARIES) {
+        const enabled = enabledBuiltinDomains.includes(domain.id);
+        const card = document.createElement("article");
+        card.className = "glossary-card builtin";
+
+        const top = document.createElement("div");
+        top.className = "glossary-card-top";
+        const copy = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = domain.name;
+        const handle = document.createElement("span");
+        handle.className = "glossary-handle";
+        handle.textContent = `内置领域 · ${domainGlossaryEntryCount(domain)} 条`;
+        copy.append(title, handle);
+
+        const toggleLabel = document.createElement("label");
+        toggleLabel.className = "switch";
+        const toggle = document.createElement("input");
+        toggle.type = "checkbox";
+        toggle.checked = enabled;
+        toggle.setAttribute("aria-label", `启用内置领域术语库 ${domain.name}`);
+        const knob = document.createElement("i");
+        knob.setAttribute("aria-hidden", "true");
+        toggleLabel.append(toggle, knob);
+        toggle.addEventListener("change", () => {
+            const next = toggle.checked
+                ? Array.from(new Set([...enabledBuiltinDomains, domain.id]))
+                : enabledBuiltinDomains.filter((id) => id !== domain.id);
+            enabledBuiltinDomains = next;
+            void saveEnabledBuiltinDomains(enabledBuiltinDomains).then(() => {
+                showSaved(toggle.checked ? `已开启「${domain.name}」` : `已关闭「${domain.name}」`);
+            });
+        });
+        top.append(copy, toggleLabel);
+
+        const description = document.createElement("p");
+        description.textContent = domain.summary;
+
+        const actions = document.createElement("div");
+        actions.className = "glossary-card-actions";
+        const tags = document.createElement("div");
+        tags.className = "glossary-tags";
+        const tag = document.createElement("span");
+        tag.textContent = domain.tag;
+        tags.append(tag);
+
+        const btns = document.createElement("div");
+        btns.className = "glossary-card-btns";
+        const previewBtn = document.createElement("button");
+        previewBtn.type = "button";
+        previewBtn.textContent = "查看词条";
+        previewBtn.addEventListener("click", () => openGlossaryPreview(domain));
+        btns.append(previewBtn);
+
+        actions.append(tags, btns);
+        card.append(top, description, actions);
+        glossaryDomainList.append(card);
+    }
+}
+
+function renderGlossaryPreview(): void {
+    if (!previewingDomain || !glossaryPreviewList) return;
+    const allEntries = domainGlossaryToEntries(previewingDomain);
+    const query = (glossaryPreviewSearch?.value ?? "").trim().toLowerCase();
+    const filtered = query
+        ? allEntries.filter((entry) =>
+            entry.source.toLowerCase().includes(query) || entry.target.toLowerCase().includes(query),
+        )
+        : allEntries;
+
+    if (glossaryPreviewTitle) glossaryPreviewTitle.textContent = previewingDomain.name;
+    if (glossaryPreviewCount) {
+        glossaryPreviewCount.textContent = query
+            ? `显示 ${filtered.length} / ${allEntries.length} 条`
+            : `共 ${allEntries.length} 条（${previewingDomain.protect.length} 保留原文 · ${previewingDomain.zhPairs.length} 中文指定译法）`;
+    }
+
+    glossaryPreviewList.replaceChildren();
+    if (glossaryPreviewEmpty) {
+        glossaryPreviewEmpty.hidden = filtered.length > 0;
+    }
+    for (const entry of filtered) {
+        const row = document.createElement("div");
+        row.className = "glossary-preview-row";
+        const src = document.createElement("code");
+        src.textContent = entry.source;
+        const tgt = document.createElement("span");
+        tgt.textContent = entry.mode === "protect" ? "保留原文" : `→ ${entry.target}`;
+        row.append(src, tgt);
+        glossaryPreviewList.append(row);
+    }
+}
+
+function openGlossaryPreview(domain: BuiltinDomainGlossary): void {
+    previewingDomain = domain;
+    if (glossaryPreviewSearch) glossaryPreviewSearch.value = "";
+    renderGlossaryPreview();
+    if (glossaryPreviewDialog && !glossaryPreviewDialog.open) {
+        glossaryPreviewDialog.showModal();
+    }
+    glossaryPreviewSearch?.focus();
+}
+
+function closeGlossaryPreview(): void {
+    previewingDomain = null;
+    if (glossaryPreviewDialog?.open) glossaryPreviewDialog.close();
+}
+
+function copyPreviewDomainAsCustom(): void {
+    if (!previewingDomain) return;
+    const domain = previewingDomain;
+    const entries = domainGlossaryToEntries(domain);
+    closeGlossaryPreview();
+    openGlossaryEditor(null);
+    if (glossaryNameInput) glossaryNameInput.value = `${domain.name}（自定义）`;
+    if (glossaryEntriesTextarea) glossaryEntriesTextarea.value = glossaryEntriesToText(entries);
+    showSaved(`已载入「${domain.name}」的 ${entries.length} 条术语，可按需修改后保存`, 2800);
+}
+
 function renderGlossaryCollections(): void {
     if (!glossaryCollectionList) return;
     glossaryCollectionList.replaceChildren();
     if (!glossaryCollections.length) {
         const empty = document.createElement("div");
         empty.className = "glossary-card";
-        empty.innerHTML = '<div class="glossary-card-top"><div><strong>还没有自定义术语库</strong><span class="glossary-handle">新建一个集合来覆盖默认术语</span></div></div><p>适合项目名、团队内部术语或你偏好的固定译法。</p>';
+        empty.innerHTML = '<div class="glossary-card-top"><div><strong>还没有自定义术语库</strong><span class="glossary-handle">新建或导入术语文件以覆盖默认译法</span></div></div><p>支持拖拽导入 TXT、CSV、TSV、Excel (.xlsx)，适合项目专名、团队术语或固定译法。</p>';
         glossaryCollectionList.append(empty);
         return;
     }
@@ -618,12 +768,12 @@ function renderGlossaryCollections(): void {
         const top = document.createElement("div"); top.className = "glossary-card-top";
         const copy = document.createElement("div");
         const title = document.createElement("strong"); title.textContent = collection.name;
-        const handle = document.createElement("span"); handle.className = "glossary-handle"; handle.textContent = `@custom · ${collection.entries.length} 条`;
+        const handle = document.createElement("span"); handle.className = "glossary-handle"; handle.textContent = `自定义 · ${collection.entries.length} 条`;
         copy.append(title, handle);
         const toggleLabel = document.createElement("label"); toggleLabel.className = "switch";
         const toggle = document.createElement("input"); toggle.type = "checkbox"; toggle.checked = collection.enabled !== false;
         toggle.setAttribute("aria-label", `启用术语库 ${collection.name}`);
-        const knob = document.createElement("i"); toggleLabel.append(toggle, knob);
+        const knob = document.createElement("i"); knob.setAttribute("aria-hidden", "true"); toggleLabel.append(toggle, knob);
         toggle.addEventListener("change", () => { collection.enabled = toggle.checked; void persistGlossaryCollections(toggle.checked ? "术语库已启用" : "术语库已停用"); });
         top.append(copy, toggleLabel);
         const description = document.createElement("p"); description.textContent = glossarySummary(collection);
@@ -656,7 +806,7 @@ function closeGlossaryEditor(): void {
 
 async function saveGlossaryEditor(): Promise<void> {
     const name = glossaryNameInput?.value.trim() ?? "";
-    if (!name) { showSaved("请填写术语库名称", 3000); glossaryNameInput?.focus(); return; }
+    if (!name) { showSaved("请填写术语库名称", 3000, true); glossaryNameInput?.focus(); return; }
     const entries = parseGlossaryEditorText(glossaryEntriesTextarea?.value ?? "");
     if (editingGlossaryId) {
         const index = glossaryCollections.findIndex((item) => item.id === editingGlossaryId);
@@ -671,9 +821,58 @@ async function saveGlossaryEditor(): Promise<void> {
 
 async function deleteEditingGlossary(): Promise<void> {
     if (!editingGlossaryId) return;
+    const target = glossaryCollections.find((item) => item.id === editingGlossaryId);
+    const label = target?.name ?? "该术语库";
+    if (!window.confirm(`确定要删除自定义术语库「${label}」吗？此操作无法撤销。`)) return;
     glossaryCollections = glossaryCollections.filter((item) => item.id !== editingGlossaryId);
     await persistGlossaryCollections("术语库已删除");
     closeGlossaryEditor();
+}
+
+async function handleGlossaryImportFile(file: File): Promise<void> {
+    try {
+        const result = await importGlossaryFile(file);
+        if (result.importedCount === 0) {
+            showSaved("未在文件中找到可导入的术语条目", 3600, true);
+            return;
+        }
+        const existing = parseGlossaryEditorText(glossaryEntriesTextarea?.value ?? "");
+        const merged = mergeGlossaryEntries(existing, result.entries);
+        if (glossaryEntriesTextarea) {
+            glossaryEntriesTextarea.value = glossaryEntriesToText(merged.entries);
+        }
+        if (glossaryNameInput && !glossaryNameInput.value.trim()) {
+            const baseName = file.name.replace(/\.[^.]+$/, "").trim();
+            if (baseName) glossaryNameInput.value = baseName.slice(0, 80);
+        }
+        const parts = [`新增 ${merged.added} 条`];
+        if (merged.updated > 0) parts.push(`更新 ${merged.updated} 条`);
+        if (merged.unchanged > 0) parts.push(`忽略重复 ${merged.unchanged} 条`);
+        showSaved(`已从 ${file.name} 导入（${parts.join("，")}），请点击「保存」生效`, 3600);
+    } catch (error) {
+        showSaved(error instanceof Error ? error.message : String(error), 5000, true);
+    }
+}
+
+function downloadGlossaryFile(format: "txt" | "csv"): void {
+    const entries = parseGlossaryEditorText(glossaryEntriesTextarea?.value ?? "");
+    if (entries.length === 0) {
+        showSaved("当前没有可导出的术语", 2600, true);
+        return;
+    }
+    const rawName = (glossaryNameInput?.value.trim() || "pagelingo-glossary").replace(/[\\/:*?"<>|]+/g, "_");
+    const content = format === "csv" ? exportGlossaryAsCsv(entries) : exportGlossaryAsTxt(entries);
+    const mime = format === "csv" ? "text/csv;charset=utf-8" : "text/plain;charset=utf-8";
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${rawName}.${format}`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showSaved(`已导出 ${entries.length} 条术语（${format.toUpperCase()}）`);
 }
 
 async function refreshImageOcrStatus(): Promise<void> {
@@ -776,6 +975,12 @@ async function changeImageOcrModels(
     if (!imageStatus || !imageOcrAction || !currentImageOcrStatus) return;
     const targetProfileId = profileId ?? currentImageOcrStatus.activeProfileId ?? "pp-ocrv6-small";
     const deleting = typeof forceDeleting === "boolean" ? forceDeleting : currentImageOcrStatus.installed;
+    if (deleting) {
+        const profileLabel = currentImageOcrStatus.profiles?.find((item) => item.id === targetProfileId)?.label ?? "当前";
+        if (!window.confirm(`确定要删除「${profileLabel}」本地文字识别包吗？`)) {
+            return;
+        }
+    }
     const type = deleting ? "delete-image-ocr-models" : "download-image-ocr-models";
     const btn = triggerButton ?? imageOcrAction;
     btn.disabled = true;
@@ -792,7 +997,7 @@ async function changeImageOcrModels(
     }
     catch (error) {
         await refreshImageOcrStatus();
-        showSaved(error instanceof Error ? error.message : String(error), 5000);
+        showSaved(error instanceof Error ? error.message : String(error), 5000, true);
     }
 }
 
@@ -809,7 +1014,7 @@ async function refreshTranslationCacheStatus(): Promise<void> {
             : "当前暂无缓存译文";
         clearCacheButton.disabled = total === 0;
     } catch {
-        translationCacheStatus.textContent = "外置引擎译文自动缓存 14 天，重复内容可免重复调用";
+        translationCacheStatus.textContent = "外部翻译引擎译文自动缓存 14 天，重复内容可免重复调用";
         clearCacheButton.disabled = false;
     }
 }
@@ -825,10 +1030,47 @@ async function clearTranslationCache(): Promise<void> {
         showSaved("翻译缓存已清空");
     } catch (error) {
         clearCacheButton.disabled = false;
-        showSaved(error instanceof Error ? error.message : String(error), 5000);
+        showSaved(error instanceof Error ? error.message : String(error), 5000, true);
     } finally {
         clearCacheButton.textContent = "清空缓存";
     }
+}
+
+async function refreshShortcutDisplay(): Promise<void> {
+    if (!shortcutDisplay) return;
+    try {
+        const commands = await (browser.commands?.getAll?.() ?? Promise.resolve([]));
+        const toggleCmd = Array.isArray(commands)
+            ? commands.find((cmd) => cmd.name === "toggle-page-translation")
+            : undefined;
+        if (toggleCmd) {
+            shortcutDisplay.textContent = toggleCmd.shortcut || "未设置";
+        }
+    } catch {
+        // Keep default fallback label from HTML.
+    }
+}
+
+async function applySettingsSnapshot(): Promise<void> {
+    const settings = await loadSettings();
+    setChecked(settings.displayMode);
+    if (autoToggle) autoToggle.checked = settings.autoTranslateEnabled;
+    if (selectionQuickButtonToggle) selectionQuickButtonToggle.checked = settings.selectionQuickTranslateButton;
+    if (targetSelect && Array.from(targetSelect.options).some((opt) => opt.value === settings.targetLanguage)) {
+        targetSelect.value = settings.targetLanguage;
+    }
+    if (updatePolicy) updatePolicy.value = settings.modelUpdatePolicy;
+    if (imageToggle) imageToggle.checked = settings.imageTranslationEnabled;
+    if (builtinGlossaryToggle) builtinGlossaryToggle.checked = settings.builtinGlossaryEnabled !== false;
+    enabledBuiltinDomains = [...settings.enabledBuiltinDomains];
+    renderBuiltinDomainGlossaries();
+    glossaryCollections = settings.glossaryCollections.map((collection) => ({ ...collection, entries: collection.entries.map((entry) => ({ ...entry })) }));
+    renderGlossaryCollections();
+    neverTranslateSites = [...settings.neverTranslateSites];
+    alwaysTranslateSites = [...settings.alwaysTranslateSites];
+    neverTranslateLanguages = [...settings.neverTranslateLanguages];
+    alwaysTranslateLanguages = [...settings.alwaysTranslateLanguages];
+    renderRuleLists();
 }
 
 async function initialize(): Promise<void> {
@@ -855,6 +1097,8 @@ async function initialize(): Promise<void> {
     if (imageToggle)
         imageToggle.checked = settings.imageTranslationEnabled;
     if (builtinGlossaryToggle) builtinGlossaryToggle.checked = settings.builtinGlossaryEnabled !== false;
+    enabledBuiltinDomains = [...settings.enabledBuiltinDomains];
+    renderBuiltinDomainGlossaries();
     glossaryCollections = settings.glossaryCollections.map((collection) => ({ ...collection, entries: collection.entries.map((entry) => ({ ...entry })) }));
     renderGlossaryCollections();
     neverTranslateSites = [...settings.neverTranslateSites];
@@ -863,7 +1107,7 @@ async function initialize(): Promise<void> {
     alwaysTranslateLanguages = [...settings.alwaysTranslateLanguages];
     renderRuleLists();
     selectSettingsPage(location.hash.slice(1) || "translation");
-    await Promise.all([refreshImageOcrStatus(), refreshTranslationCacheStatus()]);
+    await Promise.all([refreshImageOcrStatus(), refreshTranslationCacheStatus(), refreshShortcutDisplay()]);
 }
 
 function selectSettingsPage(pageId: string): void {
@@ -884,7 +1128,7 @@ function addSiteRule(kind: "never" | "always"): void {
         return;
     const site = normalizeSitePattern(input.value);
     if (!site) {
-        showSaved("网址格式不正确");
+        showSaved("网址格式不正确", 2600, true);
         input.focus();
         return;
     }
@@ -953,7 +1197,7 @@ if (targetSelect) {
 }
 if (builtinGlossaryToggle) {
     builtinGlossaryToggle.addEventListener("change", () => {
-        void saveBuiltinGlossaryEnabled(builtinGlossaryToggle.checked).then(() => showSaved(builtinGlossaryToggle.checked ? "默认术语库已启用" : "默认术语库已停用"));
+        void saveBuiltinGlossaryEnabled(builtinGlossaryToggle.checked).then(() => showSaved(builtinGlossaryToggle.checked ? "默认品牌术语库已启用" : "默认品牌术语库已停用"));
     });
 }
 createGlossaryButton?.addEventListener("click", () => openGlossaryEditor(null));
@@ -961,6 +1205,55 @@ saveGlossaryButton?.addEventListener("click", () => void saveGlossaryEditor());
 cancelGlossaryButton?.addEventListener("click", closeGlossaryEditor);
 closeGlossaryEditorButton?.addEventListener("click", closeGlossaryEditor);
 deleteGlossaryButton?.addEventListener("click", () => void deleteEditingGlossary());
+exportGlossaryTxtButton?.addEventListener("click", () => downloadGlossaryFile("txt"));
+exportGlossaryCsvButton?.addEventListener("click", () => downloadGlossaryFile("csv"));
+glossaryImportPickButton?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    glossaryImportFileInput?.click();
+});
+glossaryImportDropzone?.addEventListener("click", (event) => {
+    if (event.target === glossaryImportFileInput || event.target === glossaryImportPickButton) return;
+    glossaryImportFileInput?.click();
+});
+glossaryImportDropzone?.addEventListener("keydown", (event) => {
+    if (event.target !== glossaryImportDropzone) return;
+    if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        glossaryImportFileInput?.click();
+    }
+});
+glossaryImportDropzone?.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    glossaryImportDropzone.classList.add("drag-active");
+});
+glossaryImportDropzone?.addEventListener("dragleave", (event) => {
+    if (!glossaryImportDropzone.contains(event.relatedTarget as Node | null)) {
+        glossaryImportDropzone.classList.remove("drag-active");
+    }
+});
+glossaryImportDropzone?.addEventListener("drop", (event) => {
+    event.preventDefault();
+    glossaryImportDropzone.classList.remove("drag-active");
+    const file = event.dataTransfer?.files?.[0];
+    if (file) void handleGlossaryImportFile(file);
+});
+glossaryImportFileInput?.addEventListener("change", () => {
+    const file = glossaryImportFileInput.files?.[0];
+    glossaryImportFileInput.value = "";
+    if (file) void handleGlossaryImportFile(file);
+});
+glossaryPreviewSearch?.addEventListener("input", () => renderGlossaryPreview());
+closeGlossaryPreviewButton?.addEventListener("click", closeGlossaryPreview);
+doneGlossaryPreviewButton?.addEventListener("click", closeGlossaryPreview);
+copyDomainAsCustomButton?.addEventListener("click", copyPreviewDomainAsCustom);
+glossaryPreviewDialog?.addEventListener("click", (event) => {
+    if (event.target === glossaryPreviewDialog) closeGlossaryPreview();
+});
+glossaryPreviewDialog?.addEventListener("close", () => {
+    previewingDomain = null;
+});
+
 if (imageToggle) {
     imageToggle.addEventListener("change", () => {
         void saveImageTranslationEnabled(imageToggle.checked).then(() => showSaved(imageToggle.checked ? "图片翻译已开启" : "图片翻译已关闭"));
@@ -1009,7 +1302,7 @@ if (updatePolicy) {
     updatePolicy.addEventListener("change", () => {
         const value = updatePolicy.value;
         const policy: ModelUpdatePolicy = value === "notify" || value === "manual" ? value : "auto";
-        void saveModelUpdatePolicy(policy).then(() => showSaved("模型更新策略已保存"));
+        void saveModelUpdatePolicy(policy).then(() => showSaved("语言包更新策略已保存"));
     });
 }
 if (checkUpdates) {
@@ -1017,17 +1310,17 @@ if (checkUpdates) {
         void (async () => {
             checkUpdates.disabled = true;
             checkUpdates.textContent = "检查中…";
-            showSaved("正在检查模型更新…", 60_000);
+            showSaved("正在检查语言包更新…", 60_000);
             try {
                 const response = await sendRuntimeMessage<OptionsRuntimeResponse>({ type: "check-model-updates" });
                 if (!response?.ok || !response.catalog)
                     throw new Error(response?.error ?? "检查更新失败");
                 applyCatalog(response.catalog);
                 renderRuleLists();
-                showSaved(response.catalog.updateCount > 0 ? `发现 ${response.catalog.updateCount} 个模型方向有更新` : "所有已安装模型均为最新");
+                showSaved(response.catalog.updateCount > 0 ? `发现 ${response.catalog.updateCount} 个语言包方向有更新` : "所有已安装语言包均为最新");
             }
             catch (error) {
-                showSaved(error instanceof Error ? error.message : String(error), 5000);
+                showSaved(error instanceof Error ? error.message : String(error), 5000, true);
             }
             finally {
                 checkUpdates.disabled = false;
@@ -1056,10 +1349,41 @@ rulesManagerDialog?.addEventListener("close", () => {
 });
 clearAllRulesButton?.addEventListener("click", () => {
     if (!activeRuleManagerGroup) return;
-    getRuleGroupDescriptor(activeRuleManagerGroup).clearAll();
+    const descriptor = getRuleGroupDescriptor(activeRuleManagerGroup);
+    const count = descriptor.values().length;
+    if (count === 0) return;
+    if (!window.confirm(`确定要清空「${descriptor.title}」中的全部 ${count} 项规则吗？`)) return;
+    descriptor.clearAll();
 });
 
-void initialize().catch((error) => showSaved(error instanceof Error ? error.message : String(error), 5000));
-void initializeBilingualStyleSettings().catch((error) => showSaved(error instanceof Error ? error.message : String(error), 5000));
-void initializeTranslationEngines().catch((error) => showSaved(error instanceof Error ? error.message : String(error), 5000));
-void initializeVideoSubtitleSettings().catch((error) => showSaved(error instanceof Error ? error.message : String(error), 5000));
+browser.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== "local") return;
+    const watchedKeys = [
+        "displayMode",
+        "autoTranslateEnabled",
+        "targetLanguage",
+        "selectionQuickTranslateButton",
+        "imageTranslationEnabled",
+        "builtinGlossaryEnabled",
+        "enabledBuiltinDomains",
+        "glossaryCollections",
+        "neverTranslateSites",
+        "alwaysTranslateSites",
+        "neverTranslateLanguages",
+        "alwaysTranslateLanguages",
+        "modelUpdatePolicy",
+    ];
+    if (watchedKeys.some((key) => key in changes)) {
+        void applySettingsSnapshot();
+    }
+});
+
+window.addEventListener("focus", () => {
+    void refreshTranslationCacheStatus();
+    void refreshShortcutDisplay();
+});
+
+void initialize().catch((error) => showSaved(error instanceof Error ? error.message : String(error), 5000, true));
+void initializeBilingualStyleSettings().catch((error) => showSaved(error instanceof Error ? error.message : String(error), 5000, true));
+void initializeTranslationEngines().catch((error) => showSaved(error instanceof Error ? error.message : String(error), 5000, true));
+void initializeVideoSubtitleSettings().catch((error) => showSaved(error instanceof Error ? error.message : String(error), 5000, true));

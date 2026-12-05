@@ -919,6 +919,7 @@ async function createConfiguredTranslator(scope: HTMLElement): Promise<{
     sourceLanguage,
     targetLanguage,
     settings.builtinGlossaryEnabled,
+    settings.enabledBuiltinDomains,
   );
   const translator = new PageTranslator(document, provider, {
     sourceLanguage,
@@ -1068,15 +1069,19 @@ function isPdfRenderCancelledError(error: unknown): boolean {
   );
 }
 
-function computePdfPageMetrics(baseViewport: { width: number; height: number }): {
+function computePdfPageMetrics(
+  baseViewport: { width: number; height: number },
+  cachedPaneWidth?: number,
+): {
   renderScale: number;
   dpr: number;
 } {
   const targetDpr = Math.min(2.5, Math.max(2, window.devicePixelRatio || 1));
   const maxCanvasSidePx = 2400;
+  const rawPaneWidth = cachedPaneWidth !== undefined ? cachedPaneWidth : pdfCanvasPane.clientWidth;
   const paneBaseWidth = activePdfViewMode === "overlay"
-    ? Math.max(520, Math.min(860, (pdfCanvasPane.clientWidth || 820) - 48))
-    : Math.max(420, Math.min(720, (pdfCanvasPane.clientWidth || 600) - 44));
+    ? Math.max(520, Math.min(860, (rawPaneWidth || 820) - 48))
+    : Math.max(420, Math.min(720, (rawPaneWidth || 600) - 44));
   const targetCssWidth = paneBaseWidth * activePdfScale;
   const renderScale = targetCssWidth / Math.max(1, baseViewport.width);
   const scaledW = baseViewport.width * renderScale;
@@ -1120,7 +1125,7 @@ function isPdfCanvasUpToDate(record: PdfPageRecord): boolean {
     && record.renderedDpr === record.dpr;
 }
 
-function evictPdfPageCanvas(record: PdfPageRecord): void {
+function evictPdfPageCanvas(record: PdfPageRecord, releaseSnapshots = false): void {
   releaseCanvasBacking(record.baseCanvas);
   clearPdfOverlayForPage(record);
   record.baseRendered = false;
@@ -1128,6 +1133,20 @@ function evictPdfPageCanvas(record: PdfPageRecord): void {
   record.renderedDpr = 0;
   record.canvasBytes = 0;
   record.shell.classList.add("is-pending");
+  if (releaseSnapshots && record.snapshotBytes > 0) {
+    const snapshots = Array.from(record.pageCard.querySelectorAll<HTMLCanvasElement>("canvas"));
+    if (snapshots.length > 0) {
+      for (const canvas of snapshots) {
+        const container = canvas.parentElement;
+        releaseCanvasBacking(canvas);
+        canvas.remove();
+        container?.classList.add("is-snapshot-pending");
+      }
+      record.snapshotBytes = 0;
+      record.needsSnapshotHydration = true;
+      pdfTextPaneObserver?.observe(record.pageCard);
+    }
+  }
 }
 
 function evictFarPdfCanvases(anchor: PdfPageRecord, reserveBytes = 0, reserveSlots = 0): void {
@@ -1137,7 +1156,7 @@ function evictFarPdfCanvases(anchor: PdfPageRecord, reserveBytes = 0, reserveSlo
     snapshotBytes: totalPdfSnapshotBytes(),
   });
   for (const victim of victims) {
-    evictPdfPageCanvas(victim);
+    evictPdfPageCanvas(victim, true);
   }
 }
 
@@ -1563,11 +1582,12 @@ async function rerenderActivePdfAtCurrentScale(): Promise<void> {
     }
   }
 
+  const cachedZoomPaneWidth = pdfCanvasPane.clientWidth;
   for (const record of activePdfPages) {
     const { renderScale, dpr } = computePdfPageMetrics({
       width: record.pageWidth,
       height: record.pageHeight,
-    });
+    }, cachedZoomPaneWidth);
     const cssW = Math.round(record.pageWidth * renderScale);
     const cssH = Math.round(record.pageHeight * renderScale);
     record.renderScale = renderScale;
@@ -1651,6 +1671,7 @@ async function openPdfBytes(
   let eagerFontOpProbes = 0;
   pdfLoadingPages = true;
 
+  const cachedOpenPaneWidth = pdfCanvasPane.clientWidth;
   try {
     for (let pageNum = 1; pageNum <= maxPages; pageNum += 1) {
       if (docGen !== activeDocumentGeneration || openGen !== activeOpenGeneration) return;
@@ -1665,7 +1686,7 @@ async function openPdfBytes(
         return;
       }
       const baseViewport = page.getViewport({ scale: 1.0 });
-      const { renderScale, dpr } = computePdfPageMetrics(baseViewport);
+      const { renderScale, dpr } = computePdfPageMetrics(baseViewport, cachedOpenPaneWidth);
       const viewport = page.getViewport({ scale: renderScale });
       const cssW = Math.round(viewport.width);
       const cssH = Math.round(viewport.height);
@@ -2162,9 +2183,19 @@ stageEl.addEventListener("drop", (e) => {
   if (file) void openFile(file);
 });
 dropzoneEl.addEventListener("keydown", (e) => {
+  if (e.target !== dropzoneEl) return;
   if (e.key === "Enter" || e.key === " ") {
     e.preventDefault();
     fileInputEl.click();
+  }
+});
+
+browser.storage?.onChanged?.addListener((changes, areaName) => {
+  if (areaName !== "local") return;
+  if (changes.bilingualStyle) {
+    const nextStyle = normalizeBilingualStyle(changes.bilingualStyle.newValue);
+    ensureReaderBilingualStyle(nextStyle);
+    activeTranslator?.setBilingualStyle(nextStyle);
   }
 });
 
@@ -2204,7 +2235,18 @@ async function initReader(): Promise<void> {
 
   const params = new URLSearchParams(location.search);
   const targetUrl = params.get("url");
-  if (targetUrl && /^https?:\/\//i.test(targetUrl)) {
+  const isLocalPdf = params.get("localPdf") === "1";
+  const localPdfName = params.get("name")?.trim() || "";
+  const localNoticeEl = document.getElementById("reader-local-pdf-notice");
+  if (isLocalPdf && localNoticeEl) {
+    localNoticeEl.replaceChildren();
+    const title = document.createElement("strong");
+    title.textContent = localPdfName ? `本地 PDF：${localPdfName}` : "检测到本地 PDF 文件";
+    const desc = document.createElement("span");
+    desc.textContent = "出于浏览器安全限制，扩展无法直接读取本地磁盘路径。请点击下方「选择本地文件」，或直接把该 PDF 拖入此页面开始翻译。";
+    localNoticeEl.append(title, desc);
+    localNoticeEl.hidden = false;
+  } else if (targetUrl && /^https?:\/\//i.test(targetUrl)) {
     urlInputEl.value = targetUrl;
     await openRemoteUrl(targetUrl, true);
   }

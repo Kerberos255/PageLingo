@@ -220,10 +220,17 @@ export async function loadTranslationEngineState(): Promise<TranslationEngineSta
 export async function saveTranslationEngine(config: unknown): Promise<TranslationEngineState> {
   const normalized = normalizeTranslationEngineConfig(config);
   if (!normalized) throw new Error("翻译引擎配置无效");
+  const keepExistingApiKey = Boolean(config && typeof config === "object" && (config as { keepExistingApiKey?: unknown }).keepExistingApiKey === true);
   const state = await loadTranslationEngineState();
-  const engines = state.engines.some((engine) => engine.id === normalized.id)
-    ? state.engines.map((engine) => engine.id === normalized.id ? normalized : engine)
-    : [...state.engines, normalized];
+  const existing = state.engines.find((engine) => engine.id === normalized.id);
+  const merged = existing && keepExistingApiKey && !normalized.apiKey
+    ? { ...normalized, apiKey: existing.apiKey, enabled: existing.enabled }
+    : existing
+      ? { ...normalized, enabled: existing.enabled }
+      : normalized;
+  const engines = existing
+    ? state.engines.map((engine) => engine.id === merged.id ? merged : engine)
+    : [...state.engines, merged];
   await browser.storage.local.set({ translationEngines: engines });
   return { ...state, engines };
 }

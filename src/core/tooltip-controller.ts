@@ -1,4 +1,20 @@
 const TOOLTIP_SELECTOR = "tool-tip,[role='tooltip']";
+const TOOLTIP_TRIGGER_SELECTOR = [
+  "[aria-describedby]",
+  "[aria-controls]",
+  "[aria-haspopup]",
+  "[data-tooltip]",
+  "[data-tippy-content]",
+  "[data-original-title]",
+  "button",
+  "a",
+  "[role='button']",
+  "[role='tab']",
+  "[role='menuitem']",
+  "summary",
+  "abbr",
+  "[tabindex]:not([tabindex='-1'])",
+].join(",");
 const INTERACTIVE_SELECTOR = "a,button,input,select,textarea,[contenteditable]:not([contenteditable='false']),[role='button'],[role='menuitem'],[role='option']";
 
 type TooltipReference = {
@@ -112,7 +128,8 @@ export class TooltipController {
   #onTrigger = (event: Event): void => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target || this.#disposed || target.closest("[data-flt-generated]")) return;
-    const trigger = target.closest("[aria-describedby],[aria-controls]") ?? target;
+    const trigger = target.closest(TOOLTIP_TRIGGER_SELECTOR);
+    if (!trigger) return;
     if (event.type === "pointerover" && event instanceof MouseEvent) {
       const related = event.relatedTarget;
       if (related instanceof Node && trigger.contains(related)) return;

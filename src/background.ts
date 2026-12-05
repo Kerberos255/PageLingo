@@ -297,19 +297,21 @@ async function translateExternalBatchCached(
           })]
         : await keepEventPageAlive(translateExternalBatch(external, toTranslate), "external-batch");
 
+      const cacheWrites: Array<{ key: string; html: string }> = [];
       for (let i = 0; i < dedupedKeys.length; i += 1) {
         const key = dedupedKeys[i]!;
         const html = batchResults[i] ?? null;
         const group = missGroups.get(key)!;
         const deferred = deferredResolvers.get(key);
         if (typeof html === "string") {
-          if (!noCache) externalCache.set(key, html);
+          if (!noCache) cacheWrites.push({ key, html });
           for (const index of group.indices) results[index] = html;
           deferred?.resolve(html);
         } else {
           deferred?.reject(new Error("Batch item failed validation"));
         }
       }
+      if (cacheWrites.length > 0) externalCache.setMany(cacheWrites);
 
       for (let i = 0; i < uncacheableMisses.length; i += 1) {
         const html = batchResults[dedupedKeys.length + i] ?? null;
@@ -361,7 +363,13 @@ async function translationEngineStateForUi() {
       name: engine.name,
       type: engine.type,
       enabled: engine.enabled,
+      baseUrl: engine.baseUrl,
       model: engine.model,
+      region: engine.region,
+      prompt: engine.prompt,
+      headersJson: engine.headersJson,
+      bodyJson: engine.bodyJson,
+      responsePath: engine.responsePath,
       hasApiKey: Boolean(engine.apiKey),
       disableThinking: engine.disableThinking,
     })),
@@ -749,14 +757,22 @@ export async function handleBackendMessage(message: RuntimeMessage, sender: brow
         ? await hasExternalTranslationConsent(Boolean(external.apiKey))
         : false;
       const overrides = external ? null : await currentOverrides();
+      const validPair = Boolean(sourceLanguage && targetLanguage && sourceLanguage !== targetLanguage);
+      const supported = Boolean(
+        validPair &&
+        (external ? externalReady : (overrides && routeFor(sourceLanguage!, targetLanguage!, overrides)))
+      );
+      const reason = !validPair
+        ? "invalid-pair"
+        : external && !externalReady
+          ? "external-consent-required"
+          : !supported
+            ? "unsupported-local-pair"
+            : undefined;
       return {
         ok: true,
-        supported: Boolean(
-          sourceLanguage &&
-          targetLanguage &&
-          sourceLanguage !== targetLanguage &&
-          (external ? externalReady : (overrides && routeFor(sourceLanguage, targetLanguage, overrides)))
-        ),
+        supported,
+        ...(reason ? { reason } : {}),
       };
     }
 
@@ -789,36 +805,44 @@ export async function handleBackendMessage(message: RuntimeMessage, sender: brow
     }
 
     if (message.type === "delete-translation-engine") {
-      if (typeof message.id !== "string") throw new Error("Invalid engine id");
+      if (typeof message.id !== "string") throw new Error("翻译引擎 ID 无效");
       await deleteTranslationEngine(message.id);
       await refreshTranslationEngineState();
       return { ok: true, state: await translationEngineStateForUi() };
     }
 
     if (message.type === "set-translation-engine-enabled") {
-      if (typeof message.id !== "string" || typeof message.enabled !== "boolean") throw new Error("Invalid engine state");
+      if (typeof message.id !== "string" || typeof message.enabled !== "boolean") throw new Error("翻译引擎状态参数无效");
       await setTranslationEngineEnabled(message.id, message.enabled);
       await refreshTranslationEngineState();
       return { ok: true, state: await translationEngineStateForUi() };
     }
 
     if (message.type === "set-active-translation-engine") {
-      if (typeof message.id !== "string") throw new Error("Invalid engine id");
+      if (typeof message.id !== "string") throw new Error("翻译引擎 ID 无效");
       await setActiveTranslationEngine(message.id);
       await refreshTranslationEngineState();
       return { ok: true, state: await translationEngineStateForUi() };
     }
 
     if (message.type === "list-translation-models") {
-      const config = normalizeTranslationEngineConfig(message.config);
+      let config = normalizeTranslationEngineConfig(message.config);
       if (!config) throw new Error("翻译引擎配置无效");
+      if (!config.apiKey && (message.config as { keepExistingApiKey?: unknown })?.keepExistingApiKey === true) {
+        const stored = (await currentTranslationEngineState()).engines.find((item) => item.id === config!.id);
+        if (stored?.apiKey) config = { ...config, apiKey: stored.apiKey };
+      }
       const models = await listExternalTranslationModels(config);
       return { ok: true, models };
     }
 
     if (message.type === "test-translation-engine") {
-      const config = normalizeTranslationEngineConfig(message.config);
+      let config = normalizeTranslationEngineConfig(message.config);
       if (!config) throw new Error("翻译引擎配置无效");
+      if (!config.apiKey && (message.config as { keepExistingApiKey?: unknown })?.keepExistingApiKey === true) {
+        const stored = (await currentTranslationEngineState()).engines.find((item) => item.id === config!.id);
+        if (stored?.apiKey) config = { ...config, apiKey: stored.apiKey };
+      }
       if (!await hasExternalTranslationConsent(Boolean(config.apiKey))) {
         throw new Error("未授权向外部翻译服务发送数据");
       }
@@ -836,10 +860,10 @@ export async function handleBackendMessage(message: RuntimeMessage, sender: brow
 
     if (message.type === "download-language-pack") {
       const language = asLanguage(message.language);
-      if (!language || language === "en") throw new Error("Invalid language pack");
+      if (!language || language === "en") throw new Error("无效的语言包");
       const overrides = await currentOverrides();
       const pairs = modelPairsForLanguage(language, overrides);
-      if (pairs.length === 0) throw new Error("No stable local model is available for this language");
+      if (pairs.length === 0) throw new Error("该语言暂不支持本地离线模型");
       await keepEventPageAlive((async () => {
         for (const pair of pairs) if (!await isModelPairCached(pair)) await installLatestPair(pair);
       })(), "download-language-pack");
@@ -848,7 +872,7 @@ export async function handleBackendMessage(message: RuntimeMessage, sender: brow
 
     if (message.type === "delete-language-pack") {
       const language = asLanguage(message.language);
-      if (!language || language === "en") throw new Error("Invalid language pack");
+      if (!language || language === "en") throw new Error("无效的语言包");
       const overrides = await currentOverrides();
       for (const pair of modelPairsForLanguage(language, overrides)) await deleteModelPair(pair);
       bergamot.reset();
@@ -862,7 +886,7 @@ export async function handleBackendMessage(message: RuntimeMessage, sender: brow
 
     if (message.type === "update-language-pack") {
       const language = asLanguage(message.language);
-      if (!language || language === "en") throw new Error("Invalid language pack");
+      if (!language || language === "en") throw new Error("无效的语言包");
       await keepEventPageAlive(updateLanguagePack(language), "update-language-pack");
       return { ok: true, pack: await packInfo(language), catalog: await languageCatalog() };
     }

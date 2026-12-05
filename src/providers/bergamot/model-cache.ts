@@ -89,6 +89,10 @@ export async function loadModelAsset(
   const cached = await cache.match(asset.url);
   if (cached) {
     const buffer = await cached.arrayBuffer();
+    const cachedHash = cached.headers.get("x-pagelingo-sha256");
+    if (cachedHash === asset.sha256 && buffer.byteLength === asset.bytes) {
+      return buffer;
+    }
     try {
       await verify(buffer, asset);
       return buffer;

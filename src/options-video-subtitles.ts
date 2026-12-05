@@ -3,6 +3,7 @@
 import { localTranslationEngineLabel } from "./shared/edition";
 import { requestExternalTranslationConsent } from "./shared/data-consent";
 import { sendRuntimeMessage } from "./shared/runtime-message";
+import { showOptionsToast } from "./options-toast";
 import {
   DEFAULT_VIDEO_SUBTITLE_SETTINGS,
   loadSettings,
@@ -66,7 +67,6 @@ const previewChip = document.querySelector<HTMLElement>("#video-subtitle-preview
 const previewBox = document.querySelector<HTMLElement>("#video-subtitle-preview-box");
 const previewSource = document.querySelector<HTMLElement>("#video-subtitle-preview-source");
 const previewTranslation = document.querySelector<HTMLElement>("#video-subtitle-preview-translation");
-const saveStatus = document.querySelector<HTMLElement>("#save-status");
 
 let currentVideoSettings: VideoSubtitleSettings = { ...DEFAULT_VIDEO_SUBTITLE_SETTINGS };
 let webpageDisplayMode: DisplayMode = "translation";
@@ -74,11 +74,7 @@ let knownEngines: EngineView[] = [];
 let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
 function notify(message: string, timeout = 1800): void {
-  if (!saveStatus) return;
-  saveStatus.textContent = message;
-  window.setTimeout(() => {
-    if (saveStatus.textContent === message) saveStatus.textContent = "";
-  }, timeout);
+  showOptionsToast(message, { timeout });
 }
 
 function resolvedPreviewDisplayMode(): "bilingual" | "translation" {

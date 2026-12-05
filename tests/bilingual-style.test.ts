@@ -49,7 +49,7 @@ describe("webpage bilingual style settings and CSS generation", () => {
 
     expect(css).toContain(":host {");
     expect(css).toContain("--pagelingo-bilingual-scale: 0.95;");
-    expect(css).toContain("--pagelingo-bilingual-color: #2563eb;");
+    expect(css).toContain("--pagelingo-bilingual-color: light-dark(#2563eb, #7ab3ff);");
     expect(css).toContain("border-inline-start:");
     expect(css).toContain("--pagelingo-bilingual-pad-start: 0.65em;");
     expect(css).toContain("filter: blur(5.5px) !important;");

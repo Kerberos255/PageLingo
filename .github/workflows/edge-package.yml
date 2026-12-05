@@ -36,17 +36,24 @@ jobs:
           assert.deepEqual(edgeManifest.permissions, [...firefoxManifest.permissions.filter(p => p !== "alarms"), "offscreen"]);
           assert.equal(edgeManifest.default_locale, "en");
           assert.equal(edgeManifest.name, "__MSG_extensionName__");
+          assert.equal(edgeManifest.short_name, "__MSG_extensionShortName__");
           assert.equal(edgeManifest.description, "__MSG_extensionDescription__");
-          for (const locale of ["en", "zh_CN"]) {
+          assert.equal(edgeManifest.commands?.["toggle-page-translation"]?.suggested_key?.default, "Alt+Q");
+          const expectedNames = {
+            en: "PageLingo - Offline Web, PDF & Image",
+            zh_CN: "PageLingo - 本地离线网页、PDF与图片翻译",
+          };
+          for (const [locale, expectedName] of Object.entries(expectedNames)) {
             const messages = JSON.parse(readFileSync(`dist-edge/_locales/${locale}/messages.json`, "utf8"));
-            assert.equal(messages.extensionName?.message, "PageLingo", `${locale} name`);
+            assert.equal(messages.extensionName?.message, expectedName, `${locale} name`);
+            assert.equal(messages.extensionShortName?.message, "PageLingo", `${locale} short_name`);
             assert.ok(messages.extensionDescription?.message && messages.extensionDescription.message.length <= 132, `${locale} description <= 132 chars`);
           }
           JS
           mkdir -p artifacts/edge
-          (cd dist-edge && zip -q -r ../artifacts/edge/pagelingo-edge-1.1.8.zip .)
-          unzip -q artifacts/edge/pagelingo-edge-1.1.8.zip -d "$(pwd)/000-edge-package"
-          (cd artifacts/edge && sha256sum pagelingo-edge-1.1.8.zip > SHA256SUMS)
+          (cd dist-edge && zip -q -r ../artifacts/edge/pagelingo-edge-1.2.0.zip .)
+          unzip -q artifacts/edge/pagelingo-edge-1.2.0.zip -d "$(pwd)/000-edge-package"
+          (cd artifacts/edge && sha256sum pagelingo-edge-1.2.0.zip > SHA256SUMS)
       - name: Install actual Microsoft Edge and tools
         run: |
           npm install --prefix "$RUNNER_TEMP/browser-tools" --no-save --no-package-lock playwright@1.58.2
@@ -82,7 +89,7 @@ jobs:
       - name: Upload Edge ZIP after all checks pass
         uses: actions/upload-artifact@v4
         with:
-          name: pagelingo-edge-1.1.8
+          name: pagelingo-edge-1.2.0
           path: artifacts/edge/
           if-no-files-found: error
 

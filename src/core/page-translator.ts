@@ -5,7 +5,7 @@ import { captureSourceLayout, createSafeTranslatedFragment, mountTranslation } f
 import { escapeHtml, serializeRichSegment, sourceFingerprint, protectTerminologyHtml, applyTerminologyCorrectionsHtml, termOccurrenceCount, terminologyForText, restoreTerminologyHtml } from "./rich-segment";
 import { TooltipController } from "./tooltip-controller";
 import { contextualTerminology, translationContextForUrl } from "./translation-context";
-import {prepareFixedTextRecord, fixedTextRecordUnchanged, clearFixedTextRecord, applyFixedTextRecord, needsCapturedSourceLayout, validateFixedTextRecord} from "./fixed-text-render";
+import {prepareFixedTextRecord, fixedTextRecordUnchanged, clearFixedTextRecord, applyFixedTextRecord, captureControlHostLayout, needsCapturedSourceLayout, validateFixedTextRecord} from "./fixed-text-render";
 import {restoreFixedHtmlTransport} from "./fixed-html-transport";
 import {protectListMarkersHtml, restoreListMarkersHtml} from "./list-marker-preserve";
 import {isPreformattedNewlineContext, planPreformattedParagraphRuns} from "./fixed-html-paragraphs";
@@ -276,6 +276,7 @@ export class PageTranslator {
     #postPaintTimer = null;
     #bilingualStyle = { ...DEFAULT_BILINGUAL_STYLE };
     #learningClickBound = false;
+    #dynamicAliasCache = new Map();
     async #loadContextMode() {
         if (!this.#contextModePromise) this.#contextModePromise = Promise.all([
             Promise.resolve().then(() => this.#provider.prefersWholeSentenceHtml?.()).catch(() => false),
@@ -848,9 +849,15 @@ export class PageTranslator {
         // engine's standalone default as an alias, but never inject the preferred target into
         // the source sentence before translation.
         const dynamicAliases = new Map();
-        const userTerms = this.#wholeSentenceContext ? [] : this.#terminology.filter((entry) => entry.mode === "replace" && entry.origin === "user" && termOccurrenceCount(segment.fingerprint, entry.source, entry.caseSensitive === true) > 0);
+        const userTerms = this.#wholeSentenceContext ? [] : this.#terminology.filter((entry) => entry.mode === "replace" && (entry.origin === "user" || entry.origin === "domain") && termOccurrenceCount(segment.fingerprint, entry.source, entry.caseSensitive === true) > 0);
         if (userTerms.length) {
             await Promise.all(userTerms.map(async (entry) => {
+                const cacheKey = entry.source.toLocaleLowerCase();
+                if (this.#dynamicAliasCache.has(cacheKey)) {
+                    const cachedAlias = this.#dynamicAliasCache.get(cacheKey);
+                    if (cachedAlias) dynamicAliases.set(cacheKey, cachedAlias);
+                    return;
+                }
                 try {
                     const aliasHtml = await this.#provider.translateHtml({
                         html: escapeHtml(entry.source),
@@ -858,7 +865,8 @@ export class PageTranslator {
                         targetLanguage: this.#targetLanguage,
                     });
                     const alias = translatedPlainText(this.#doc, aliasHtml);
-                    if (alias) dynamicAliases.set(entry.source.toLocaleLowerCase(), alias);
+                    this.#dynamicAliasCache.set(cacheKey, alias || "");
+                    if (alias) dynamicAliases.set(cacheKey, alias);
                 } catch {}
             }));
         }
@@ -1058,6 +1066,8 @@ export class PageTranslator {
         }
         // Phase 1: Pure READ pass across the entire resolving batch (at most 1 browser style recalc
         // for all queued roots combined instead of N interleaved read->write forced recalcs).
+        const phaseStyleCache = new Map();
+        const phaseAllowedCache = new Map();
         for (let i = 0; i < batch.length; i += 1) {
             const task = batch[i];
             if (!task.root.isConnected || sourceFingerprint(task.root, { excludeNestedRoots: task.isFixed }) !== task.fingerprint) {
@@ -1065,13 +1075,16 @@ export class PageTranslator {
                 continue;
             }
             if (task.isFixed) {
-                const valid = validateFixedTextRecord(task.root, task.record);
+                const valid = validateFixedTextRecord(task.root, task.record, phaseStyleCache, phaseAllowedCache);
                 task.valid = valid;
-                if (valid && needsCapturedSourceLayout(task.root, task.record, this.#displayMode)) {
-                    task.capturedLayout = captureSourceLayout(task.root);
+                if (valid) {
+                    if (needsCapturedSourceLayout(task.root, task.record, this.#displayMode)) {
+                        task.capturedLayout = captureSourceLayout(task.root, phaseStyleCache);
+                    }
+                    task.capturedControlHost = captureControlHostLayout(task.root, task.record, this.#displayMode, phaseStyleCache);
                 }
             } else {
-                task.capturedLayout = captureSourceLayout(task.root);
+                task.capturedLayout = captureSourceLayout(task.root, phaseStyleCache);
             }
         }
         // Phase 2: Pure WRITE pass (zero getComputedStyle / layout reads while mutating DOM).
@@ -1081,7 +1094,7 @@ export class PageTranslator {
             if (task.skip || this.#disposed || !task.root.isConnected) continue;
             if (task.isFixed) {
                 if (this.#displayMode === "bilingual") this.#ensureShadowStyle(task.root);
-                if (!applyFixedTextRecord(task.root, task.record, this.#displayMode, this.#targetLanguage, this.#bilingualStyle.order, task.capturedLayout, task.valid)) {
+                if (!applyFixedTextRecord(task.root, task.record, this.#displayMode, this.#targetLanguage, this.#bilingualStyle.order, task.capturedLayout, task.valid, task.capturedControlHost)) {
                     continue;
                 }
                 if (task.record.translationNode) insertedElements = true;
