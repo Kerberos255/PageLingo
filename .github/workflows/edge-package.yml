@@ -51,9 +51,9 @@ jobs:
           }
           JS
           mkdir -p artifacts/edge
-          (cd dist-edge && zip -q -r ../artifacts/edge/pagelingo-edge-1.2.0.zip .)
-          unzip -q artifacts/edge/pagelingo-edge-1.2.0.zip -d "$(pwd)/000-edge-package"
-          (cd artifacts/edge && sha256sum pagelingo-edge-1.2.0.zip > SHA256SUMS)
+          (cd dist-edge && zip -q -r ../artifacts/edge/pagelingo-edge-1.2.1.zip .)
+          unzip -q artifacts/edge/pagelingo-edge-1.2.1.zip -d "$(pwd)/000-edge-package"
+          (cd artifacts/edge && sha256sum pagelingo-edge-1.2.1.zip > SHA256SUMS)
       - name: Install actual Microsoft Edge and tools
         run: |
           npm install --prefix "$RUNNER_TEMP/browser-tools" --no-save --no-package-lock playwright@1.58.2
@@ -89,7 +89,7 @@ jobs:
       - name: Upload Edge ZIP after all checks pass
         uses: actions/upload-artifact@v4
         with:
-          name: pagelingo-edge-1.2.0
+          name: pagelingo-edge-1.2.1
           path: artifacts/edge/
           if-no-files-found: error
 

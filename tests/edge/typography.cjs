@@ -15,13 +15,17 @@ const selectors = {
 
 // Render shipped HTML and CSS without running extension scripts on the fixture origin.
 const server = http.createServer(async (request, response) => {
-  const parts = /^\/(edge|firefox)\/([\w-]+\.(?:html|css)|icons\/pagelingo\.png)$/.exec(request.url);
+  const parts = /^\/(edge|firefox)\/([\w-]+\.(?:html|css)|icons\/pagelingo\.png|icons\/[\w-]+\.svg)$/.exec(request.url);
   if (!parts) return response.writeHead(404).end();
   const [, browser, file] = parts;
   const html = file.endsWith(".html");
   try {
     if (file.endsWith(".png")) {
       response.writeHead(200, { "Content-Type": "image/png" }).end(await fs.readFile(path.join(builds[browser], file)));
+      return;
+    }
+    if (file.endsWith(".svg")) {
+      response.writeHead(200, { "Content-Type": "image/svg+xml; charset=utf-8" }).end(await fs.readFile(path.join(builds[browser], file)));
       return;
     }
     const content = await fs.readFile(path.join(builds[browser], file), "utf8");

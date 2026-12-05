@@ -317,8 +317,10 @@ async function expectForwardChinesePack(page) {
     await fixture.bringToFront();
     const pp=await openPopupFixture();
     await pp.locator('[data-display-mode="translation"]').click();
-    await pp.locator("#source-language").selectOption("en");
-    await pp.locator("#target-language").selectOption("zh-Hans");
+    await pp.locator("#source-language-trigger").click();
+    await pp.locator('#popup-lang-list .pl-popover-item[data-value="en"]').click();
+    await pp.locator("#target-language-trigger").click();
+    await pp.locator('#popup-lang-list .pl-popover-item[data-value="zh-Hans"]').click();
     await pp.locator("#translate").click();
     await until(async () => /图书馆|图书室/.test(await fixture.locator("body").innerText()) &&
       !/The library opens/i.test(await fixture.locator("body").innerText()), "Popup translation-only output was not applied", 25000);
