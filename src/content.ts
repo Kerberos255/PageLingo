@@ -15,9 +15,9 @@ import {
 import { RelativeTimeLocalizer } from "./shared/relative-time";
 import { sourceTextSample } from "./shared/source-text-sample";
 import { MAX_OCR_IMAGE_SIDE } from "./image-translation/ocr-models";
-import { isUiMetadataText } from "./image-translation/ocr-layout";
 import { renderTranslatedImageToCanvas } from "./image-translation/image-renderer";
-import { matchImageUiShortTerm, normalizeImagePunctuation } from "./image-translation/ui-short-terms";
+import { planImageRegionTranslations } from "./image-translation/region-language";
+import { normalizeImagePunctuation } from "./image-translation/ui-short-terms";
 import { initializeVideoSubtitles } from "./video-translation/video-subtitle-controller";
 import { parseHtmlDocument } from "./shared/html-parser";
 import { SelectionTranslatorController } from "./core/selection-popover";
@@ -774,34 +774,59 @@ async function translateOcrRegions(regions) {
     if (regions.length === 0)
         return [];
     const settings = await loadSettings();
-    const sample = regions.map((region) => region.text).join("\n").slice(0, 4096);
-    const detection = await browser.i18n.detectLanguage(sample);
-    const sourceLanguage = normalizeDetectedLanguage(detection.languages?.[0]?.language);
     const targetLanguage = normalizeDetectedLanguage(settings.targetLanguage) ?? settings.targetLanguage;
-    if (!sourceLanguage)
-        throw new Error("无法识别图片文字语言");
-    if (sourceLanguage === targetLanguage)
+    const plan = await planImageRegionTranslations(regions, targetLanguage);
+    const hasShortTerms = plan.items.some((item) => item.action === "short-term");
+    if (plan.sourceLanguages.length === 0 && !hasShortTerms)
         return regions.map((region) => ({ ...region }));
-    await assertCanTranslate(
-        sourceLanguage,
-        targetLanguage,
-        `当前翻译引擎不支持 ${languageLabel(sourceLanguage)} → ${languageLabel(targetLanguage)}`,
-    );
-    const provider = new RuntimeMessageProvider();
-    await provider.concurrentSegments();
-    const terminology = parseTerminology(
-        settings.glossaryCollections,
-        sourceLanguage,
-        targetLanguage,
-        settings.builtinGlossaryEnabled,
-        settings.enabledBuiltinDomains,
-    );
-    return Promise.all(regions.map(async (region) => {
-        // Timestamps, read receipts, counters and tiny status labels are interface
-        // metadata, not message content. Keep them pixel-identical.
-        if (isUiMetadataText(region.text)) return { ...region };
-        const exactUiLabel = matchImageUiShortTerm(region.text, targetLanguage);
-        if (exactUiLabel) return { ...region, text: exactUiLabel };
+
+    const supportedLanguages = new Set();
+    let firstUnsupportedError = null;
+    for (const sourceLanguage of plan.sourceLanguages) {
+        try {
+            await assertCanTranslate(
+                sourceLanguage,
+                targetLanguage,
+                `当前翻译引擎不支持 ${languageLabel(sourceLanguage)} → ${languageLabel(targetLanguage)}`,
+            );
+            supportedLanguages.add(sourceLanguage);
+        }
+        catch (error) {
+            if (!firstUnsupportedError)
+                firstUnsupportedError = error;
+        }
+    }
+    if (plan.sourceLanguages.length > 0 && supportedLanguages.size === 0) {
+        throw firstUnsupportedError ?? new Error("无法识别图片文字语言");
+    }
+
+    const provider = supportedLanguages.size > 0 ? new RuntimeMessageProvider() : null;
+    if (provider)
+        await provider.concurrentSegments();
+    const terminologyByLanguage = new Map();
+    for (const sourceLanguage of supportedLanguages) {
+        terminologyByLanguage.set(
+            sourceLanguage,
+            parseTerminology(
+                settings.glossaryCollections,
+                sourceLanguage,
+                targetLanguage,
+                settings.builtinGlossaryEnabled,
+                settings.enabledBuiltinDomains,
+            ),
+        );
+    }
+
+    return Promise.all(regions.map(async (region, index) => {
+        const action = plan.items[index];
+        if (!action || action.action === "skip")
+            return { ...region };
+        if (action.action === "short-term")
+            return { ...region, text: action.text };
+        const { sourceLanguage } = action;
+        if (!provider || !supportedLanguages.has(sourceLanguage))
+            return { ...region };
+        const terminology = terminologyByLanguage.get(sourceLanguage);
         const protectedRegion = protectTerminologyHtml(document, escapeHtml(region.text), terminology);
         let html = await provider.translateHtml({
             html: protectedRegion.html,
