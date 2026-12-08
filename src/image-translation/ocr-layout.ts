@@ -74,14 +74,69 @@ function joinVerticalBlockText(first: string, second: string): string {
   return joinHorizontalText(left, right);
 }
 
+function isSocialHandleHeader(text: string): boolean {
+  if (/^@[A-Za-z0-9_.-]{2,}(?:…|\.{2,3})?$/u.test(text)) return true;
+  if (!text.includes("@") || /[?!？！,，;；:]/.test(text)) return false;
+  const match = /^([^\n@]{0,36})@[A-Za-z0-9_.-]{2,}(?:…|\.{2,3})?(?:\s*[·•|]\s*([^\n]{1,18}))?$/u.exec(text);
+  if (!match) return false;
+  const prefix = (match[1] ?? "").trim();
+  if (prefix && prefix.split(/\s+/).length > 3) return false;
+  const suffix = (match[2] ?? "").trim();
+  if (!suffix) return true;
+  return /\d/.test(suffix) || /^(?:today|yesterday|just now|刚刚|昨天)$/iu.test(suffix);
+}
+
 export function isUiMetadataText(value: unknown): boolean {
   const text = String(value ?? "").normalize("NFKC").trim();
   if (!text) return true;
   if (/^[✓✔√vV\/\s•·.,:;!?+\-–—|]+$/u.test(text)) return true;
-  if (/^\d{1,3}%?$/u.test(text)) return true;
+  if (/^\d+(?:[.,]\d+)*[%+]?$/u.test(text)) return true;
+  if (/^(?:[\p{S}\p{P}口回OoQqVv]\s*)?\d+(?:[.,]\d+)?\s*(?:[kKmMbBwW%+]|\p{Script=Han}?[万亿])$/u.test(text)) {
+    return true;
+  }
+  if (/^[\p{S}\p{P}]\s*\d+(?:[.,]\d+)?[A-Za-z]?$/u.test(text)) return true;
+  if (/^\d{1,3}\s*(?:s|sec|m|min|h|hr|d|w|mo|yr|秒|分|分钟|小时|天|周|月|年)前?$/iu.test(text)) return true;
   if (/^(?:today|yesterday|online|offline)$/iu.test(text)) return true;
   if (/^\d{1,2}:\d{2}(?:\s*(?:am|pm))?(?:\s*[✓✔√vV\/]+)?$/iu.test(text)) return true;
+  if (isSocialHandleHeader(text)) return true;
   return false;
+}
+
+type MacroScript = "cjk" | "latin" | "hangul" | "cyrillic" | "arabic" | "thai";
+
+function dominantMacroScript(value: string): MacroScript | null {
+  let letters = 0;
+  let cjk = 0;
+  let latin = 0;
+  let hangul = 0;
+  let cyrillic = 0;
+  let arabic = 0;
+  let thai = 0;
+  for (const ch of String(value ?? "")) {
+    if (!/\p{L}/u.test(ch)) continue;
+    letters += 1;
+    if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(ch)) cjk += 1;
+    else if (/\p{Script=Latin}/u.test(ch)) latin += 1;
+    else if (/\p{Script=Hangul}/u.test(ch)) hangul += 1;
+    else if (/\p{Script=Cyrillic}/u.test(ch)) cyrillic += 1;
+    else if (/\p{Script=Arabic}/u.test(ch)) arabic += 1;
+    else if (/\p{Script=Thai}/u.test(ch)) thai += 1;
+  }
+  if (letters < 2) return null;
+  if (cjk >= 2 && latin === 0 && cjk / letters >= 0.7) return "cjk";
+  if (cjk >= 3 && cjk / letters >= 0.75) return "cjk";
+  if (latin >= 4 && cjk === 0 && hangul === 0 && latin / letters >= 0.85) return "latin";
+  if (hangul >= 2 && latin === 0 && hangul / letters >= 0.75) return "hangul";
+  if (cyrillic >= 3 && latin === 0 && cyrillic / letters >= 0.8) return "cyrillic";
+  if (arabic >= 3 && latin === 0 && arabic / letters >= 0.8) return "arabic";
+  if (thai >= 3 && latin === 0 && thai / letters >= 0.8) return "thai";
+  return null;
+}
+
+function hasSharpScriptBoundary(upperText: string, lowerText: string): boolean {
+  const upperScript = dominantMacroScript(upperText);
+  const lowerScript = dominantMacroScript(lowerText);
+  return Boolean(upperScript && lowerScript && upperScript !== lowerScript);
 }
 
 function rgbDistance(left: RgbTuple, right: RgbTuple): number {
@@ -317,6 +372,7 @@ function sameTextBlock(
 ): boolean {
   if (lower.box.y < upper.box.y) return sameTextBlock(lower, upper, pixelContext);
   if (isUiMetadataText(upper.text) || isUiMetadataText(lower.text)) return false;
+  if (hasSharpScriptBoundary(upper.text, lower.text)) return false;
   const upperLine = upper.lineHeight || upper.box.height;
   const lowerLine = lower.lineHeight || lower.box.height;
   const maxLine = Math.max(upperLine, lowerLine);

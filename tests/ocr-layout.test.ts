@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeOcrRegions } from "../src/image-translation/ocr-layout";
+import { isUiMetadataText, mergeOcrRegions } from "../src/image-translation/ocr-layout";
 
 describe("mergeOcrRegions", () => {
   it("merges adjacent OCR boxes on the same visual line", () => {
@@ -91,5 +91,43 @@ describe("mergeOcrRegions", () => {
     expect(merged).toHaveLength(2);
     expect(merged[0]?.lineBoxes).toHaveLength(3);
     expect(merged[1]?.text).toBe("You can change folder permissions in Settings.");
+  });
+
+  it("recognizes social counters and author-handle headers as UI metadata without misclassifying prose", () => {
+    expect(isUiMetadataText("7.9K")).toBe(true);
+    expect(isUiMetadataText("230K")).toBe(true);
+    expect(isUiMetadataText("↑13n")).toBe(true);
+    expect(isUiMetadataText("口10K")).toBe(true);
+    expect(isUiMetadataText("Q7.9K")).toBe(true);
+    expect(isUiMetadataText("1天")).toBe(true);
+    expect(isUiMetadataText("2h")).toBe(true);
+    expect(isUiMetadataText("@Phoenix")).toBe(true);
+    expect(isUiMetadataText("Phoenix@Phoenix...·1天")).toBe(true);
+    expect(isUiMetadataText("Jane Doe @janedoe · Dec 7")).toBe(true);
+
+    expect(isUiMetadataText("OK")).toBe(false);
+    expect(isUiMetadataText("3 feral animals")).toBe(false);
+    expect(isUiMetadataText("Hey @Phoenix, did you see this?")).toBe(false);
+    expect(isUiMetadataText("Contact support@example.com for details.")).toBe(false);
+  });
+
+  it("keeps vertically stacked Chinese and English lines separate while still merging Chinese lines with inline English words", () => {
+    const bilingual = mergeOcrRegions([
+      { text: "原帖中文评论如下：", confidence: 0.99, box: { x: 40, y: 40, width: 220, height: 24 } },
+      { text: "Did you just say \"assaulted\"?", confidence: 0.99, box: { x: 40, y: 72, width: 310, height: 24 } },
+      { text: "Are you serious right now?", confidence: 0.99, box: { x: 40, y: 102, width: 280, height: 24 } },
+    ]);
+    expect(bilingual).toHaveLength(2);
+    expect(bilingual[0]?.text).toBe("原帖中文评论如下：");
+    expect(bilingual[1]?.text).toBe("Did you just say \"assaulted\"? Are you serious right now?");
+
+    const chineseWithInlineEnglish = mergeOcrRegions([
+      { text: "向以下人员发放签证：在Flatbush一栋大楼", confidence: 0.99, box: { x: 12, y: 60, width: 520, height: 28 } },
+      { text: "梁杰才（又名Jacky）的家人和儿子。", confidence: 0.99, box: { x: 12, y: 94, width: 490, height: 28 } },
+    ]);
+    expect(chineseWithInlineEnglish).toHaveLength(1);
+    expect(chineseWithInlineEnglish[0]?.text).toBe(
+      "向以下人员发放签证：在Flatbush一栋大楼梁杰才（又名Jacky）的家人和儿子。",
+    );
   });
 });

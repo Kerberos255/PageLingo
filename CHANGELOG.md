@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.1 — 2026-12-05
+## 1.2.1 — 2026-12-08
 
 ### Improved
 
@@ -8,7 +8,13 @@
   - Replaced oversized OS native language and engine `<select>` popups inside the extension popup with a compact, theme-matched **searchable 2-column language picker** (common languages pinned at top, live search by Chinese/English/BCP-47 code, offline-cached green dot indicators, keyboard navigation, and bounded height so menus never overflow the popup frame) plus a refined upward/downward engine picker with `离线`/`在线`/`API` badges.
   - Replaced coarse native dropdown arrows across Popup and Settings (`public/settings.css`) with consistent fine-line SVG chevrons that rotate smoothly on expand.
   - Added cohesive tactile hover highlights (`140ms` surface lift + border brightening) across every interactive module in the popup (language cards, engine bar, tabs, display mode switch, action buttons, site auto-translate card, and text translation toolbar).
-  - Upgraded the Text Translation tab with unified `30px` button heights, icon+text borderless secondary actions (`清空`/`重译`/`复制` with `✓ 已复制` state), clean `翻译` submit label, elevated result surface with a dedicated bottom tool strip, character count hint, and **vertical-only bottom-right diagonal resize grips** bounded within the 580 px popup ceiling (no outer scrollbar, automatically resetting to compact default heights whenever the popup reopens).
+  - Upgraded the Text Translation tab with unified `30px` button heights, icon+text borderless secondary actions (`清空`/`重译`/`复制` with `✓ 已复制` state), clean `翻译` submit label, elevated result surface with a dedicated bottom tool strip, character count hint, and **vertical-only bottom-right diagonal resize grips** bounded within the 556 px popup ceiling (no outer scrollbar, automatically resetting to compact default heights whenever the popup reopens).
+
+### Fixed
+
+- **Mixed-language image translation (`src/image-translation/region-language.ts`, `src/image-translation/ocr-layout.ts`, `src/content.ts`)**:
+  - Replaced whole-image concatenated language detection with per-region and script-bucket language planning so mixed-language screenshots (e.g., Chinese posts with English or Japanese replies) preserve text already in the target language while accurately detecting and translating foreign-language regions.
+  - Expanded OCR UI metadata filtering to skip social metric counters (`7.9K`, `230K`, `18.7M`), compact relative timestamps (`1天`, `2h`), and author `@handle` headers, and guarded vertical block merging across sharp script boundaries so stacked bilingual lines stay distinct.
 
 ## 1.2.0 — 2026-12-05
 
