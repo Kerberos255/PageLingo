@@ -6,6 +6,15 @@ import { renderTranslatedImageToCanvas } from "./image-translation/image-rendere
 import type { OcrRegion } from "./image-translation/ocr-layout";
 import { RuntimeMessageProvider } from "./providers/runtime-message-provider";
 import { sendRuntimeMessage } from "./shared/runtime-message";
+import { isEdgeEdition } from "./shared/edition";
+import { requestExternalTranslationConsent } from "./shared/data-consent";
+import { createSearchableSelectController } from "./shared/searchable-select";
+import {
+  BUILTIN_GOOGLE_ENGINE_ID,
+  BUILTIN_MICROSOFT_ENGINE_ID,
+  LOCAL_TRANSLATION_ENGINE_ID,
+  isBuiltinFreeEngineId,
+} from "./shared/translation-engine-settings";
 import { detectForeignLanguageFromSample, extractForeignTextSample, fragmentAlreadyInTargetScript } from "./shared/mixed-language";
 import {
   languageLabel,
@@ -73,6 +82,7 @@ const docTitleEl = document.querySelector<HTMLElement>("#reader-doc-title")!;
 const statusEl = document.querySelector<HTMLElement>("#reader-status")!;
 const sourceSelect = document.querySelector<HTMLSelectElement>("#reader-source-lang")!;
 const targetSelect = document.querySelector<HTMLSelectElement>("#reader-target-lang")!;
+const engineSelect = document.querySelector<HTMLSelectElement>("#reader-engine")!;
 const modeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-reader-mode]"));
 const pdfViewButtons = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-pdf-view]"));
 const ocrAllBtn = document.querySelector<HTMLButtonElement>("#reader-ocr-all")!;
@@ -151,9 +161,30 @@ let pdfRenderLoopActive = false;
 let pdfRenderSeq = 0;
 
 interface LanguageOption { code: string; label: string }
+interface LanguagePackSummary { language: string; installed?: boolean; partial?: boolean }
 interface CatalogResponse {
   ok?: boolean;
-  catalog?: { sourceLanguages: LanguageOption[]; targetLanguages: LanguageOption[] };
+  catalog?: {
+    sourceLanguages: LanguageOption[];
+    targetLanguages: LanguageOption[];
+    packs?: LanguagePackSummary[];
+  };
+}
+
+interface ReaderEngineSummary {
+  id: string;
+  name: string;
+  enabled: boolean;
+  hasApiKey: boolean;
+}
+
+interface ReaderEngineStateResponse {
+  ok?: boolean;
+  error?: string;
+  state?: {
+    activeEngineId: string;
+    engines: ReaderEngineSummary[];
+  };
 }
 
 interface RecognizePdfPageResponse {
@@ -2190,12 +2221,99 @@ dropzoneEl.addEventListener("keydown", (e) => {
   }
 });
 
+const readerPickers = createSearchableSelectController(document);
+readerPickers.attach(sourceSelect, { kind: "language", className: "reader-select-trigger" });
+readerPickers.attach(targetSelect, { kind: "language", className: "reader-select-trigger" });
+readerPickers.attach(engineSelect, { kind: "engine", className: "reader-select-trigger reader-engine-trigger" });
+
+let readerActiveEngineId = LOCAL_TRANSLATION_ENGINE_ID;
+let readerConfiguredEngines: ReaderEngineSummary[] = [];
+
+function renderReaderEngineOptions(): void {
+  const localLabel = isEdgeEdition() ? "PageLingo 本地翻译" : "Firefox 本地翻译";
+  engineSelect.replaceChildren();
+  const options: Array<{ id: string; label: string }> = [
+    { id: LOCAL_TRANSLATION_ENGINE_ID, label: localLabel },
+    { id: BUILTIN_MICROSOFT_ENGINE_ID, label: "微软翻译" },
+    { id: BUILTIN_GOOGLE_ENGINE_ID, label: "Google 翻译" },
+  ];
+  for (const engine of readerConfiguredEngines) {
+    if (!engine.enabled && engine.id !== readerActiveEngineId) continue;
+    options.push({ id: engine.id, label: engine.name });
+  }
+  for (const item of options) {
+    const opt = document.createElement("option");
+    opt.value = item.id;
+    opt.textContent = item.label;
+    engineSelect.append(opt);
+  }
+  const hasActive = options.some((item) => item.id === readerActiveEngineId);
+  engineSelect.value = hasActive ? readerActiveEngineId : LOCAL_TRANSLATION_ENGINE_ID;
+  readerPickers.sync(engineSelect);
+}
+
+async function refreshReaderEngines(): Promise<void> {
+  try {
+    const response = await sendRuntimeMessage<ReaderEngineStateResponse>({ type: "get-translation-engines" });
+    if (response?.ok && response.state) {
+      readerActiveEngineId = response.state.activeEngineId || LOCAL_TRANSLATION_ENGINE_ID;
+      readerConfiguredEngines = Array.isArray(response.state.engines) ? response.state.engines : [];
+    }
+  } catch {
+    // Keep existing fallback options.
+  }
+  renderReaderEngineOptions();
+}
+
+engineSelect.addEventListener("change", () => {
+  const nextId = engineSelect.value;
+  const previousId = readerActiveEngineId;
+  void (async () => {
+    try {
+      if (nextId !== LOCAL_TRANSLATION_ENGINE_ID) {
+        const builtinFree = isBuiltinFreeEngineId(nextId);
+        const engine = builtinFree ? null : readerConfiguredEngines.find((item) => item.id === nextId);
+        if (!builtinFree && !engine) throw new Error("找不到所选翻译引擎");
+        const granted = await requestExternalTranslationConsent(Boolean(engine?.hasApiKey));
+        if (!granted) {
+          engineSelect.value = previousId;
+          readerPickers.sync(engineSelect);
+          setStatus("未授权外部翻译数据权限，已保留原引擎");
+          return;
+        }
+      }
+      const response = await sendRuntimeMessage<ReaderEngineStateResponse>({
+        type: "set-active-translation-engine",
+        id: nextId,
+      });
+      if (!response?.ok || !response.state) {
+        engineSelect.value = previousId;
+        readerPickers.sync(engineSelect);
+        setStatus(response?.error ?? "切换翻译引擎失败");
+        return;
+      }
+      readerActiveEngineId = response.state.activeEngineId || LOCAL_TRANSLATION_ENGINE_ID;
+      readerConfiguredEngines = Array.isArray(response.state.engines) ? response.state.engines : [];
+      renderReaderEngineOptions();
+      const selectedLabel = engineSelect.selectedOptions[0]?.textContent?.trim() || "当前引擎";
+      setStatus(`已切换翻译引擎：${selectedLabel}`);
+    } catch (error) {
+      engineSelect.value = previousId;
+      readerPickers.sync(engineSelect);
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  })();
+});
+
 browser.storage?.onChanged?.addListener((changes, areaName) => {
   if (areaName !== "local") return;
   if (changes.bilingualStyle) {
     const nextStyle = normalizeBilingualStyle(changes.bilingualStyle.newValue);
     ensureReaderBilingualStyle(nextStyle);
     activeTranslator?.setBilingualStyle(nextStyle);
+  }
+  if (changes.activeTranslationEngineId || changes.translationEngines) {
+    void refreshReaderEngines();
   }
 });
 
@@ -2204,6 +2322,7 @@ async function initReader(): Promise<void> {
   const [settings, catalogRes] = await Promise.all([
     loadSettings().catch(() => null),
     sendRuntimeMessage<CatalogResponse>({ type: "get-language-catalog" }).catch(() => null),
+    refreshReaderEngines(),
   ]);
   if (settings) {
     activeDisplayMode = settings.displayMode === "translation" ? "translation" : "bilingual";
@@ -2231,6 +2350,13 @@ async function initReader(): Promise<void> {
       targetSelect.append(opt);
     }
     if (settings?.targetLanguage) targetSelect.value = settings.targetLanguage;
+    const cachedCodes = new Set<string>();
+    for (const pack of catalogRes.catalog.packs ?? []) {
+      if (pack.installed || pack.partial) cachedCodes.add(pack.language);
+    }
+    if (cachedCodes.size > 0) cachedCodes.add("en");
+    readerPickers.setCachedLanguages(cachedCodes);
+    readerPickers.sync();
   }
 
   const params = new URLSearchParams(location.search);

@@ -59,13 +59,29 @@ body {
 
 .reader-controls select {
   min-height: 32px;
-  padding: 0 8px;
+  padding: 0 28px 0 10px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--bg);
   color: var(--text);
   font-size: 12.5px;
   font-weight: 600;
+}
+
+.reader-select-trigger {
+  min-height: 32px;
+  min-width: 104px;
+  max-width: 170px;
+  padding: 0 9px 0 10px;
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.reader-engine-trigger {
+  min-width: 132px;
+  max-width: 186px;
 }
 
 .reader-arrow { color: var(--muted); font-size: 13px; }
@@ -81,29 +97,37 @@ body {
 .reader-mode-switch button {
   min-height: 28px;
   padding: 0 10px;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
   color: var(--muted);
   font-size: 12px;
   font-weight: 550;
   cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.reader-mode-switch button:hover:not(.active) {
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+  color: var(--text);
 }
 
 .reader-mode-switch button.active {
+  border-color: color-mix(in srgb, var(--text) 14%, var(--line));
   background: var(--panel);
   color: var(--text);
   font-weight: 660;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 .primary-btn, .ghost-btn, .mini-btn {
   min-height: 32px;
   padding: 0 12px;
-  border-radius: 7px;
+  border-radius: 8px;
   font-size: 12.5px;
   font-weight: 620;
   cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease, filter 140ms ease;
 }
 
 .primary-btn {
@@ -112,7 +136,10 @@ body {
   color: var(--on-accent);
 }
 
-.primary-btn:hover:not(:disabled) { filter: brightness(0.93); }
+.primary-btn:hover:not(:disabled) {
+  filter: brightness(0.95);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 28%, transparent);
+}
 .primary-btn:disabled, .ghost-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .ghost-btn {
@@ -121,7 +148,11 @@ body {
   color: var(--text);
 }
 
-.ghost-btn:hover:not(:disabled) { background: var(--panel-soft); }
+.ghost-btn:hover:not(:disabled) {
+  background: var(--panel-soft);
+  border-color: color-mix(in srgb, var(--text) 20%, var(--line));
+  box-shadow: 0 2px 8px rgb(0 0 0 / 8%);
+}
 
 .mini-btn {
   min-height: 24px;
@@ -133,6 +164,11 @@ body {
   border-radius: 6px;
 }
 
+.mini-btn:hover:not(:disabled) {
+  background: var(--panel-soft);
+  border-color: color-mix(in srgb, var(--text) 20%, var(--line));
+}
+
 .mini-btn.accent {
   border-color: transparent;
   background: var(--accent);
@@ -140,7 +176,10 @@ body {
   padding: 0 10px;
 }
 
-.mini-btn.accent:hover:not(:disabled) { filter: brightness(0.93); }
+.mini-btn.accent:hover:not(:disabled) {
+  filter: brightness(0.95);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 26%, transparent);
+}
 .mini-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .reader-view-switch {

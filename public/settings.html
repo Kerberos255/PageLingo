@@ -28,7 +28,7 @@
               <span><strong id="label-auto-translate">自动翻译</strong><small>打开网页时自动翻译为目标语言</small></span>
               <label class="switch"><input id="auto-translate-enabled" type="checkbox" aria-labelledby="label-auto-translate" /><i aria-hidden="true"></i></label>
             </div>
-            <label class="setting-row" for="target-language"><strong>目标语言</strong><select id="target-language"></select></label>
+            <div class="setting-row"><label for="target-language"><strong>目标语言</strong></label><select id="target-language" aria-label="目标语言"></select></div>
             <div class="setting-row">
               <strong>显示模式</strong>
               <fieldset class="segmented" aria-label="翻译显示模式">
@@ -182,7 +182,18 @@
               <button id="glossary-import-pick" type="button" class="ghost-button">选择文件</button>
               <input id="glossary-import-file" type="file" accept=".txt,.csv,.tsv,.xlsx,text/plain,text/csv" hidden />
             </div>
-            <label class="glossary-field"><span>术语</span><textarea id="glossary-entries" class="terminology-editor" rows="12" spellcheck="false" placeholder="例如：&#10;TypeScript&#10;WebAssembly&#10;Gateway = 网关&#10;Control UI = 控制界面"></textarea></label>
+            <div id="glossary-import-summary" class="glossary-import-summary" role="status" hidden></div>
+            <div class="glossary-field">
+              <div class="glossary-field-head">
+                <label for="glossary-entries">术语</label>
+                <span id="glossary-entries-stats" class="glossary-entries-stats">有效 0 条</span>
+              </div>
+              <textarea id="glossary-entries" class="terminology-editor" rows="12" spellcheck="false" placeholder="例如：&#10;TypeScript&#10;WebAssembly&#10;Gateway = 网关&#10;Control UI = 控制界面"></textarea>
+              <div id="glossary-split-hint" class="glossary-split-hint" hidden>
+                <span id="glossary-split-hint-text"></span>
+                <button id="glossary-split-delimited" type="button" class="ghost-button">按顿号/逗号拆分</button>
+              </div>
+            </div>
             <div class="glossary-toolbar-row">
               <div class="glossary-legend"><span><b>TypeScript</b> → 保留原文</span><span><b>Gateway = 网关</b> → 指定译法</span></div>
               <div class="glossary-export-actions">

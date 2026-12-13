@@ -1,11 +1,13 @@
 import { ZipArchive } from "../reader/zip-reader";
-import { parseGlossaryEditorText, type GlossaryEntry } from "./settings";
+import { analyzeGlossaryEditorText, type GlossaryEntry } from "./settings";
 
 export interface GlossaryImportResult {
   entries: GlossaryEntry[];
   importedCount: number;
   skippedHeader: boolean;
   skippedBlankOrComment: number;
+  skippedInvalid: number;
+  duplicateCount: number;
   format: "txt" | "csv" | "tsv" | "xlsx";
 }
 
@@ -140,6 +142,8 @@ function rowsToGlossaryEntries(
   const map = new Map<string, GlossaryEntry>();
   let skippedHeader = false;
   let skippedBlankOrComment = 0;
+  let skippedInvalid = 0;
+  let duplicateCount = 0;
   let seenNonBlank = false;
 
   for (const row of rows) {
@@ -156,10 +160,16 @@ function rowsToGlossaryEntries(
         continue;
       }
     }
+    if (!/[\p{L}\p{N}]/u.test(col1)) {
+      skippedInvalid += 1;
+      continue;
+    }
     const entry: GlossaryEntry = !col2 || col2 === col1
       ? { source: col1, target: col1, mode: "protect", caseSensitive: true }
       : { source: col1, target: col2, mode: "replace", caseSensitive: false };
-    map.set(entry.source.toLocaleLowerCase(), entry);
+    const key = entry.source.toLocaleLowerCase();
+    if (map.has(key)) duplicateCount += 1;
+    map.set(key, entry);
   }
 
   const entries = Array.from(map.values());
@@ -168,6 +178,8 @@ function rowsToGlossaryEntries(
     importedCount: entries.length,
     skippedHeader,
     skippedBlankOrComment,
+    skippedInvalid,
+    duplicateCount,
     format,
   };
 }
@@ -306,12 +318,14 @@ export function parseTxtGlossary(rawText: string): GlossaryImportResult {
     keptLines.push(trimmed);
   }
 
-  const entries = parseGlossaryEditorText(keptLines.join("\n"));
+  const analysis = analyzeGlossaryEditorText(keptLines.join("\n"));
   return {
-    entries,
-    importedCount: entries.length,
+    entries: analysis.entries,
+    importedCount: analysis.validCount,
     skippedHeader,
-    skippedBlankOrComment,
+    skippedBlankOrComment: skippedBlankOrComment + analysis.blankOrCommentCount,
+    skippedInvalid: analysis.invalidCount,
+    duplicateCount: analysis.duplicateCount,
     format: "txt",
   };
 }

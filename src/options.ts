@@ -1,5 +1,6 @@
 import { browserProduct } from "./shared/edition";
 import {
+    analyzeGlossaryEditorText,
     createGlossaryId,
     glossaryEntriesToText,
     languageLabel,
@@ -18,6 +19,7 @@ import {
     saveSelectionQuickTranslateButton,
     saveSiteRules,
     saveTargetLanguage,
+    splitDelimitedGlossaryLines,
     type DisplayMode,
     type GlossaryCollection,
     type ModelUpdatePolicy,
@@ -35,6 +37,7 @@ import {
     mergeGlossaryEntries,
 } from "./shared/glossary-import";
 import { sendRuntimeMessage } from "./shared/runtime-message";
+import { createSearchableSelectController } from "./shared/searchable-select";
 import { LANGUAGE_PACK_CHANNEL } from "./shared/initial-language-pack";
 import { showOptionsToast } from "./options-toast";
 import { initializeTranslationEngines } from "./options-engines";
@@ -158,6 +161,11 @@ const glossaryEditor = document.querySelector<HTMLElement>("#glossary-editor");
 const glossaryEditorTitle = document.querySelector<HTMLElement>("#glossary-editor-title");
 const glossaryNameInput = document.querySelector<HTMLInputElement>("#glossary-name");
 const glossaryEntriesTextarea = document.querySelector<HTMLTextAreaElement>("#glossary-entries");
+const glossaryEntriesStats = document.querySelector<HTMLElement>("#glossary-entries-stats");
+const glossaryImportSummary = document.querySelector<HTMLElement>("#glossary-import-summary");
+const glossarySplitHint = document.querySelector<HTMLElement>("#glossary-split-hint");
+const glossarySplitHintText = document.querySelector<HTMLElement>("#glossary-split-hint-text");
+const glossarySplitDelimitedButton = document.querySelector<HTMLButtonElement>("#glossary-split-delimited");
 const glossaryImportDropzone = document.querySelector<HTMLElement>("#glossary-import-dropzone");
 const glossaryImportPickButton = document.querySelector<HTMLButtonElement>("#glossary-import-pick");
 const glossaryImportFileInput = document.querySelector<HTMLInputElement>("#glossary-import-file");
@@ -219,6 +227,21 @@ function formatCheckedAt(value: number): string {
     return `上次检查：${new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" }).format(new Date(value))}`;
 }
 
+const settingsLangPickers = createSearchableSelectController(document);
+if (targetSelect) settingsLangPickers.attach(targetSelect, { kind: "language", className: "settings-lang-trigger" });
+if (packSelect) settingsLangPickers.attach(packSelect, { kind: "language", className: "settings-lang-trigger" });
+if (alwaysLanguageSelect) settingsLangPickers.attach(alwaysLanguageSelect, { kind: "language", className: "settings-lang-trigger" });
+if (neverLanguageSelect) settingsLangPickers.attach(neverLanguageSelect, { kind: "language", className: "settings-lang-trigger" });
+
+function syncCachedLanguageDots(): void {
+    const cached = new Set<string>();
+    for (const pack of packs) {
+        if (pack.installed || pack.partial) cached.add(pack.language);
+    }
+    if (cached.size > 0) cached.add("en");
+    settingsLangPickers.setCachedLanguages(cached);
+}
+
 function applyCatalog(catalog: LanguageCatalog): void {
     packs = [...catalog.packs].sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
     downloadingLanguages = Array.isArray(catalog.downloadingLanguages) ? [...catalog.downloadingLanguages] : [];
@@ -232,6 +255,8 @@ function applyCatalog(catalog: LanguageCatalog): void {
     }
     renderPacks();
     renderPackPicker();
+    syncCachedLanguageDots();
+    settingsLangPickers.sync();
 }
 
 async function refreshLanguageCatalogLive(fromChannel = false): Promise<void> {
@@ -268,6 +293,8 @@ async function refreshLanguageCatalogLive(fromChannel = false): Promise<void> {
         if (packSelect && selected && Array.from(packSelect.options).some((option) => option.value === selected)) {
             packSelect.value = selected;
         }
+        syncCachedLanguageDots();
+        settingsLangPickers.sync();
     } catch {
         // Ignore transient background wake errors.
     } finally {
@@ -520,6 +547,7 @@ function renderPackPicker(): void {
         packSelect.append(option);
     }
     downloadPackButton.disabled = available.length === 0;
+    settingsLangPickers.sync(packSelect);
 }
 
 function renderPacks(): void {
@@ -798,6 +826,7 @@ function copyPreviewDomainAsCustom(): void {
     openGlossaryEditor(null);
     if (glossaryNameInput) glossaryNameInput.value = `${domain.name}（自定义）`;
     if (glossaryEntriesTextarea) glossaryEntriesTextarea.value = glossaryEntriesToText(entries);
+    renderGlossaryEntryStats();
     showSaved(`已载入「${domain.name}」的 ${entries.length} 条术语，可按需修改后保存`, 2800);
 }
 
@@ -836,6 +865,49 @@ function renderGlossaryCollections(): void {
     }
 }
 
+function setGlossaryImportSummary(message: string, isError = false): void {
+    if (!glossaryImportSummary) return;
+    if (!message) {
+        glossaryImportSummary.textContent = "";
+        glossaryImportSummary.hidden = true;
+        delete glossaryImportSummary.dataset.tone;
+        return;
+    }
+    glossaryImportSummary.textContent = message;
+    glossaryImportSummary.hidden = false;
+    if (isError) glossaryImportSummary.dataset.tone = "error";
+    else delete glossaryImportSummary.dataset.tone;
+}
+
+function renderGlossaryEntryStats(): void {
+    const analysis = analyzeGlossaryEditorText(glossaryEntriesTextarea?.value ?? "");
+    if (glossaryEntriesStats) {
+        if (analysis.validCount === 0) {
+            const extra = analysis.invalidCount > 0 ? ` · 跳过无效 ${analysis.invalidCount} 行` : "";
+            glossaryEntriesStats.textContent = `有效 0 条${extra}`;
+            glossaryEntriesStats.dataset.empty = "true";
+        } else {
+            const extras: string[] = [];
+            if (analysis.duplicateCount > 0) extras.push(`去重 ${analysis.duplicateCount}`);
+            if (analysis.invalidCount > 0) extras.push(`无效 ${analysis.invalidCount}`);
+            const detail = `保留原文 ${analysis.protectCount} · 指定译法 ${analysis.replaceCount}`;
+            glossaryEntriesStats.textContent = extras.length > 0
+                ? `有效 ${analysis.validCount} 条（${detail} · ${extras.join(" · ")}）`
+                : `有效 ${analysis.validCount} 条（${detail}）`;
+            delete glossaryEntriesStats.dataset.empty;
+        }
+    }
+    if (glossarySplitHint && glossarySplitHintText) {
+        if (analysis.suspiciousLineCount > 0) {
+            glossarySplitHintText.textContent = `检测到 ${analysis.suspiciousLineCount} 行含多个顿号/逗号或较长文本，建议拆分为每行一个术语。`;
+            glossarySplitHint.hidden = false;
+        } else {
+            glossarySplitHint.hidden = true;
+            glossarySplitHintText.textContent = "";
+        }
+    }
+}
+
 function openGlossaryEditor(id: string | null = null): void {
     editingGlossaryId = id;
     const collection = id ? glossaryCollections.find((item) => item.id === id) ?? null : null;
@@ -843,6 +915,8 @@ function openGlossaryEditor(id: string | null = null): void {
     if (glossaryNameInput) glossaryNameInput.value = collection?.name ?? "";
     if (glossaryEntriesTextarea) glossaryEntriesTextarea.value = collection ? glossaryEntriesToText(collection.entries) : "";
     if (deleteGlossaryButton) deleteGlossaryButton.hidden = !collection;
+    setGlossaryImportSummary("");
+    renderGlossaryEntryStats();
     if (glossaryEditor) glossaryEditor.hidden = false;
     glossaryNameInput?.focus();
     glossaryEditor?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -850,6 +924,7 @@ function openGlossaryEditor(id: string | null = null): void {
 
 function closeGlossaryEditor(): void {
     editingGlossaryId = null;
+    setGlossaryImportSummary("");
     if (glossaryEditor) glossaryEditor.hidden = true;
 }
 
@@ -864,7 +939,7 @@ async function saveGlossaryEditor(): Promise<void> {
     } else {
         glossaryCollections.push({ id: createGlossaryId(), name, enabled: true, entries });
     }
-    await persistGlossaryCollections("术语库已保存");
+    await persistGlossaryCollections(`术语库已保存（共 ${entries.length} 条有效条目）`);
     closeGlossaryEditor();
 }
 
@@ -882,7 +957,13 @@ async function handleGlossaryImportFile(file: File): Promise<void> {
     try {
         const result = await importGlossaryFile(file);
         if (result.importedCount === 0) {
-            showSaved("未在文件中找到可导入的术语条目", 3600, true);
+            const skippedParts: string[] = [];
+            if (result.skippedInvalid > 0) skippedParts.push(`无效 ${result.skippedInvalid} 行`);
+            if (result.skippedBlankOrComment > 0) skippedParts.push(`空行/注释 ${result.skippedBlankOrComment} 行`);
+            const suffix = skippedParts.length > 0 ? `（跳过 ${skippedParts.join("、")}）` : "";
+            const message = `${file.name} 未识别到有效术语条目${suffix}`;
+            setGlossaryImportSummary(message, true);
+            showSaved(message, 3600, true);
             return;
         }
         const existing = parseGlossaryEditorText(glossaryEntriesTextarea?.value ?? "");
@@ -894,12 +975,20 @@ async function handleGlossaryImportFile(file: File): Promise<void> {
             const baseName = file.name.replace(/\.[^.]+$/, "").trim();
             if (baseName) glossaryNameInput.value = baseName.slice(0, 80);
         }
+        renderGlossaryEntryStats();
         const parts = [`新增 ${merged.added} 条`];
         if (merged.updated > 0) parts.push(`更新 ${merged.updated} 条`);
-        if (merged.unchanged > 0) parts.push(`忽略重复 ${merged.unchanged} 条`);
-        showSaved(`已从 ${file.name} 导入（${parts.join("，")}），请点击「保存」生效`, 3600);
+        if (merged.unchanged > 0) parts.push(`重复忽略 ${merged.unchanged} 条`);
+        if (result.duplicateCount > 0) parts.push(`文件内去重 ${result.duplicateCount} 条`);
+        if (result.skippedInvalid > 0) parts.push(`跳过无效 ${result.skippedInvalid} 行`);
+        if (result.skippedHeader) parts.push("已跳过表头");
+        const summary = `已从 ${file.name} 识别 ${result.importedCount} 条有效条目（${parts.join("，")}），请点击「保存」生效`;
+        setGlossaryImportSummary(summary);
+        showSaved(summary, 3600);
     } catch (error) {
-        showSaved(error instanceof Error ? error.message : String(error), 5000, true);
+        const message = error instanceof Error ? error.message : String(error);
+        setGlossaryImportSummary(message, true);
+        showSaved(message, 5000, true);
     }
 }
 
@@ -1107,6 +1196,7 @@ async function applySettingsSnapshot(): Promise<void> {
     if (selectionQuickButtonToggle) selectionQuickButtonToggle.checked = settings.selectionQuickTranslateButton;
     if (targetSelect && Array.from(targetSelect.options).some((opt) => opt.value === settings.targetLanguage)) {
         targetSelect.value = settings.targetLanguage;
+        settingsLangPickers.sync(targetSelect);
     }
     if (updatePolicy) updatePolicy.value = settings.modelUpdatePolicy;
     if (imageToggle) imageToggle.checked = settings.imageTranslationEnabled;
@@ -1137,10 +1227,12 @@ async function initialize(): Promise<void> {
         autoToggle.checked = settings.autoTranslateEnabled;
     if (selectionQuickButtonToggle)
         selectionQuickButtonToggle.checked = settings.selectionQuickTranslateButton;
-    if (targetSelect)
+    if (targetSelect) {
         targetSelect.value = catalog.targetLanguages.some((item) => item.code === settings.targetLanguage)
             ? settings.targetLanguage
             : "en";
+        settingsLangPickers.sync(targetSelect);
+    }
     if (updatePolicy)
         updatePolicy.value = settings.modelUpdatePolicy;
     if (imageToggle)
@@ -1284,6 +1376,16 @@ glossaryImportFileInput?.addEventListener("change", () => {
     const file = glossaryImportFileInput.files?.[0];
     glossaryImportFileInput.value = "";
     if (file) void handleGlossaryImportFile(file);
+});
+glossaryEntriesTextarea?.addEventListener("input", () => renderGlossaryEntryStats());
+glossarySplitDelimitedButton?.addEventListener("click", () => {
+    if (!glossaryEntriesTextarea) return;
+    const before = analyzeGlossaryEditorText(glossaryEntriesTextarea.value).validCount;
+    glossaryEntriesTextarea.value = splitDelimitedGlossaryLines(glossaryEntriesTextarea.value);
+    renderGlossaryEntryStats();
+    const after = analyzeGlossaryEditorText(glossaryEntriesTextarea.value).validCount;
+    setGlossaryImportSummary(`已按顿号/逗号拆分：由 ${before} 行拆分为 ${after} 条去重有效条目`);
+    showSaved(`已拆分为 ${after} 条有效条目`);
 });
 glossaryPreviewSearch?.addEventListener("input", () => renderGlossaryPreview());
 closeGlossaryPreviewButton?.addEventListener("click", closeGlossaryPreview);

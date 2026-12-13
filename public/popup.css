@@ -366,7 +366,7 @@ h1 { margin: 0; font-size: 16.5px; font-weight: 720; letter-spacing: -.025em; }
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
 }
 
-.page-actions { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+.page-actions { gap: 8px; }
 .page-actions button { min-height: 39px; border-radius: 9px; font-size: 14px; font-weight: 650; }
 .page-actions .primary { background: var(--accent); color: var(--on-accent); }
 .page-actions .secondary { border-color: var(--pl-line-strong); background: var(--pl-elevated); }

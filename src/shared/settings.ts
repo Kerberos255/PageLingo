@@ -191,23 +191,118 @@ export function normalizeGlossaryEntry(value: unknown): GlossaryEntry | null {
     return { source, target, mode, caseSensitive };
 }
 
-export function parseGlossaryEditorText(text: string): GlossaryEntry[] {
-    const entries: GlossaryEntry[] = [];
-    for (const rawLine of String(text || "").split(/\r?\n/)) {
+export interface GlossaryTextAnalysis {
+    entries: GlossaryEntry[];
+    validCount: number;
+    protectCount: number;
+    replaceCount: number;
+    duplicateCount: number;
+    invalidCount: number;
+    blankOrCommentCount: number;
+    suspiciousLineCount: number;
+    totalLines: number;
+}
+
+const GLOSSARY_SEPARATOR_RE = /^(.+?)\s*(?:=>|=|\t)\s*(.+)$/;
+const GLOSSARY_HAS_SEPARATOR_RE = /(?:=>|=|\t)/;
+const GLOSSARY_LIST_DELIM_RE = /[、，,;；]/g;
+
+export function analyzeGlossaryEditorText(text: string): GlossaryTextAnalysis {
+    const raw = String(text || "");
+    const rawLines = raw ? raw.split(/\r?\n/) : [];
+    const map = new Map<string, GlossaryEntry>();
+    let duplicateCount = 0;
+    let invalidCount = 0;
+    let blankOrCommentCount = 0;
+
+    for (const rawLine of rawLines) {
         const line = rawLine.trim();
-        if (!line || line.startsWith("#")) continue;
-        const match = line.match(/^(.+?)\s*(?:=>|=|\t)\s*(.+)$/);
+        if (!line || line.startsWith("#")) {
+            blankOrCommentCount += 1;
+            continue;
+        }
+        let entry: GlossaryEntry | null = null;
+        const match = line.match(GLOSSARY_SEPARATOR_RE);
         if (match) {
             const source = (match[1] ?? "").trim();
             const target = (match[2] ?? "").trim();
-            if (source && target) entries.push({ source, target, mode: "replace", caseSensitive: false });
+            if (!source || !target || !/[\p{L}\p{N}]/u.test(source)) {
+                invalidCount += 1;
+                continue;
+            }
+            entry = source === target
+                ? { source, target: source, mode: "protect", caseSensitive: true }
+                : { source, target, mode: "replace", caseSensitive: false };
+        } else if (GLOSSARY_HAS_SEPARATOR_RE.test(line)) {
+            // Separator with a missing left or right side (e.g. "Gateway =" or "= 网关").
+            invalidCount += 1;
+            continue;
+        } else if (!/[\p{L}\p{N}]/u.test(line)) {
+            invalidCount += 1;
+            continue;
         } else {
-            entries.push({ source: line, target: line, mode: "protect", caseSensitive: true });
+            entry = { source: line, target: line, mode: "protect", caseSensitive: true };
+        }
+
+        const key = entry.source.toLocaleLowerCase();
+        if (map.has(key)) duplicateCount += 1;
+        map.set(key, entry);
+    }
+
+    const entries = Array.from(map.values());
+    let protectCount = 0;
+    let replaceCount = 0;
+    let suspiciousLineCount = 0;
+    for (const entry of entries) {
+        if (entry.mode === "protect") {
+            protectCount += 1;
+            const delimMatches = entry.source.match(GLOSSARY_LIST_DELIM_RE);
+            if ((delimMatches && delimMatches.length >= 2) || entry.source.length > 48) {
+                suspiciousLineCount += 1;
+            }
+        } else {
+            replaceCount += 1;
         }
     }
-    const map = new Map<string, GlossaryEntry>();
-    for (const entry of entries) map.set(entry.source.toLocaleLowerCase(), entry);
-    return Array.from(map.values());
+
+    return {
+        entries,
+        validCount: entries.length,
+        protectCount,
+        replaceCount,
+        duplicateCount,
+        invalidCount,
+        blankOrCommentCount,
+        suspiciousLineCount,
+        totalLines: rawLines.length,
+    };
+}
+
+export function splitDelimitedGlossaryLines(text: string): string {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const rawLine of String(text || "").split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        if (line.startsWith("#") || GLOSSARY_SEPARATOR_RE.test(line)) {
+            out.push(line);
+            continue;
+        }
+        if (GLOSSARY_HAS_SEPARATOR_RE.test(line)) continue;
+        const pieces = line.split(/[、，,;；]+/).map((part) => part.trim()).filter(Boolean);
+        for (const piece of pieces) {
+            if (!/[\p{L}\p{N}]/u.test(piece)) continue;
+            const key = piece.toLocaleLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            out.push(piece);
+        }
+    }
+    return out.join("\n");
+}
+
+export function parseGlossaryEditorText(text: string): GlossaryEntry[] {
+    return analyzeGlossaryEditorText(text).entries;
 }
 
 function parseLegacyGlossaryText(text: unknown): GlossaryEntry[] {
