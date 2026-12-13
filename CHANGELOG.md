@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.3.0 — 2026-12-13
+
+### Architecture & Performance
+
+- **Unified single-branch Firefox & Microsoft Edge codebase (`tools/build.mjs`, `.github/workflows/edge-package.yml`)**:
+  - Merged the Microsoft Edge MV3 build pipeline, model catalog, and end-to-end verification directly into `main` so both Firefox (`dist/`) and Microsoft Edge (`dist-edge/`) build and verify from a single branch.
+- **On-demand content script splitting (`src/shared/content-feature-scripts.ts`, `src/image-translation/content-runtime.ts`, `src/video-translation/content-runtime.ts`, `src/content.ts`)**:
+  - Split image translation (`image-translation.js`, 133 KB) and video soft subtitles (`video-subtitles.js`, 193 KB) out of the always-injected content script via allow-listed `scripting.executeScript` injection, reducing `dist/content.js` from 592 KB to 381 KB (-36%) on every webpage and iframe.
+  - On Microsoft Edge, on-demand content script injection executes directly from the service worker without waking the offscreen document.
+  - Removed `// @ts-nocheck` from `src/content.ts` and `src/core/translation-telemetry.ts` for strict TypeScript checking.
+
+### Added & Improved
+
+- **Image translation overlay copy & target fallback (`src/image-translation/content-runtime.ts`)**:
+  - Added a one-click **Copy (`复制` → `已复制`)** action to the translated image overlay toolbar (`原文 | 复制 | ×`).
+  - Extended image target lookup with `document.elementsFromPoint` nested `<img>` and CSS `background-image` fallback when sites wrap or style images inside container elements.
+- **Glossary valid-entry recognition & delimited-line splitting (`src/shared/settings.ts`, `src/shared/glossary-import.ts`, `src/options.ts`, `public/settings.html`)**:
+  - Added live valid-entry count badges (`保留原文` / `指定译法` / deduplicated / invalid breakdown) and a persistent import summary banner after importing `.txt`, `.csv`, `.tsv`, or `.xlsx` files.
+  - Filtered malformed separator and symbol-only lines during import and editing, and added automatic detection plus one-click **`按顿号/逗号拆分`** splitting for lines containing multiple terms separated by `、` or commas.
+- **Unified searchable floating pickers & Reader engine switcher (`src/shared/searchable-select.ts`, `public/preferences-theme.css`, `public/reader.html`, `src/reader.ts`, `src/options.ts`)**:
+  - Added an in-place **translation engine switcher (`#reader-engine`)** to the PDF & Document Reader topbar with `离线`/`在线`/`API` badges, optional external-engine consent handling, cross-page storage sync, and cohesive tactile hover feedback.
+  - Upgraded language selectors in both Reader and Settings (`目标语言`, `下载语言包`, `总是翻译语言`, `跳过翻译语言`) to the compact searchable 2-column floating picker with offline-ready indicators.
+- **Balanced 1:1 Popup action buttons (`public/popup.css`)**:
+  - Aligned `翻译本页` / `重新翻译` and `显示原文` to equal 1:1 widths aligned along the exact center axis of the segmented rows above, while keeping primary fill vs. secondary outline visual hierarchy.
+
 ## 1.2.1 — 2026-12-08
 
 ### Improved

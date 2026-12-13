@@ -1,7 +1,7 @@
 name: PageLingo Edge package
 on:
   push:
-    branches: [main, qa/pagelingo-edge]
+    branches: [main]
   workflow_dispatch:
   pull_request:
     paths: [".github/workflows/edge-package.yml", "src/**", "public/**", "tests/edge/**", "tools/build.mjs"]
