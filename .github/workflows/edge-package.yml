@@ -1,10 +1,10 @@
 name: PageLingo Edge package
 on:
   push:
-    branches: [qa/pagelingo-edge]
+    branches: [main, qa/pagelingo-edge]
   workflow_dispatch:
   pull_request:
-    paths: [".github/workflows/edge-package.yml", "src/edge/**", "tests/edge/**"]
+    paths: [".github/workflows/edge-package.yml", "src/**", "public/**", "tests/edge/**", "tools/build.mjs"]
 permissions:
   contents: read
 jobs:
@@ -21,7 +21,10 @@ jobs:
           cache: npm
       - run: npm ci && npm run verify && npm run build:edge
       - name: Package the exact test ZIP
+        id: pkg
         run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           for dir in dist dist-edge; do
             cmp "$dir/vendor/pdfjs/pdf.worker.mjs" node_modules/pdfjs-dist/build/pdf.worker.mjs
             cmp "$dir/vendor/onnxruntime/ort-wasm-simd-threaded.mjs" node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs
@@ -51,9 +54,9 @@ jobs:
           }
           JS
           mkdir -p artifacts/edge
-          (cd dist-edge && zip -q -r ../artifacts/edge/pagelingo-edge-1.2.1.zip .)
-          unzip -q artifacts/edge/pagelingo-edge-1.2.1.zip -d "$(pwd)/000-edge-package"
-          (cd artifacts/edge && sha256sum pagelingo-edge-1.2.1.zip > SHA256SUMS)
+          (cd dist-edge && zip -q -r "../artifacts/edge/pagelingo-edge-${VERSION}.zip" .)
+          unzip -q "artifacts/edge/pagelingo-edge-${VERSION}.zip" -d "$(pwd)/000-edge-package"
+          (cd artifacts/edge && sha256sum "pagelingo-edge-${VERSION}.zip" > SHA256SUMS)
       - name: Install actual Microsoft Edge and tools
         run: |
           npm install --prefix "$RUNNER_TEMP/browser-tools" --no-save --no-package-lock playwright@1.58.2
@@ -89,7 +92,7 @@ jobs:
       - name: Upload Edge ZIP after all checks pass
         uses: actions/upload-artifact@v4
         with:
-          name: pagelingo-edge-1.2.1
+          name: pagelingo-edge-${{ steps.pkg.outputs.version }}
           path: artifacts/edge/
           if-no-files-found: error
 
