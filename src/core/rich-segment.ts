@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { isElementEffectivelyHidden, isNestedOwnerBoundary, isEligibleTextNode, isEligibleTextContext, isTranslationDisabled, isProtectedTranslationSubtree, isProtectedFilePathLink } from "./dom-policy";
-import { coalesceIntraWordTextSlots } from "./coalesced-slots";
+import { coalesceIntraWordTextSlots, stripZeroWidthFormatChars } from "./coalesced-slots";
 import type { SourceTextSlot } from "./fixed-text-render";
 import { classifyProsePunctuation } from "./prose-punctuation";
 import { normalizeGlossaryEntry } from "../shared/settings";
@@ -93,7 +93,7 @@ function isEligibleProsePunctuationSlot(node, rawText, root, textSlots, proseSta
     return Boolean(classified && (classified.symbol === "." || classified.symbol === "!" || classified.symbol === "?"));
 }
 const MID_SENTENCE_NEWLINE_RE = /(?<=\S)[ \t]*\r?\n[ \t]*(?=\S)/gu;
-function serializeChildren(parent, root, links, opaque, textSlots, trace, collapseNewlines = false, visibilityCache = undefined, hiddenElements = undefined, proseState = undefined) {
+function serializeChildren(parent, root, links, opaque, textSlots, trace, collapseNewlines = false, visibilityCache = undefined, hiddenElements = undefined, proseState = undefined, fixedTextNodes = undefined) {
     let html = "";
     for (const node of parent.childNodes) {
         if (node.nodeType === Node.TEXT_NODE) {
@@ -106,10 +106,11 @@ function serializeChildren(parent, root, links, opaque, textSlots, trace, collap
                 continue;
             }
             const rawText = node.textContent ?? "";
-            const transportText = collapseNewlines ? rawText.replace(MID_SENTENCE_NEWLINE_RE, " ") : rawText;
+            const cleanedText = trace ? rawText : stripZeroWidthFormatChars(rawText);
+            const transportText = collapseNewlines ? cleanedText.replace(MID_SENTENCE_NEWLINE_RE, " ") : cleanedText;
             const text = escapeHtml(transportText);
             let slotId = null;
-            if (textSlots && rawText.trim()) {
+            if (textSlots && cleanedText.trim()) {
                 if (isEligibleTextNode(node, visibilityCache, root)) {
                     const id = textSlots.length;
                     slotId = id;
@@ -120,6 +121,10 @@ function serializeChildren(parent, root, links, opaque, textSlots, trace, collap
                     slotId = id;
                     textSlots.push({id, node, parent: node.parentNode, source: node.data, writePolicy: "prose-punctuation"});
                     html += `<span data-flt-text-id="${id}">${text}</span>`;
+                } else if (fixedTextNodes) {
+                    const fixedId = fixedTextNodes.length;
+                    fixedTextNodes.push({fixedId, node, parent: node.parentNode, source: node.data});
+                    html += `<span data-flt-fixed="true" data-flt-fixed-id="${fixedId}">${text}</span>`;
                 } else html += `<span data-flt-fixed="true">${text}</span>`;
             } else html += text;
             if (proseState) proseState.seenText += rawText;
@@ -167,7 +172,7 @@ function serializeChildren(parent, root, links, opaque, textSlots, trace, collap
         }
         if (!INLINE_TAGS.has(tag)) {
             const children = trace ? [] : undefined;
-            html += serializeChildren(element, root, links, opaque, textSlots, children, collapseNewlines, visibilityCache, hiddenElements, proseState);
+            html += serializeChildren(element, root, links, opaque, textSlots, children, collapseNewlines, visibilityCache, hiddenElements, proseState, fixedTextNodes);
             trace?.push({kind: "element", node: element, tagName: tag, inline: false, children});
             continue;
         }
@@ -184,7 +189,7 @@ function serializeChildren(parent, root, links, opaque, textSlots, trace, collap
             // Legacy providers use link sentinels for recovery. Original-node mode additionally maps
             // each original text node to a fixed slot; link topology is application-owned.
             const children = trace ? [] : undefined;
-            const serializedLabel = serializeChildren(element, root, links, opaque, textSlots, children, collapseNewlines, visibilityCache, hiddenElements, proseState);
+            const serializedLabel = serializeChildren(element, root, links, opaque, textSlots, children, collapseNewlines, visibilityCache, hiddenElements, proseState, fixedTextNodes);
             if (textSlots && !serializedLabel.replace(/<[^>]*>/gu, "").trim()) {
                 links.pop();
                 trace?.push({kind: "boundary", node: element, reason: "protected"});
@@ -206,7 +211,7 @@ function serializeChildren(parent, root, links, opaque, textSlots, trace, collap
             continue;
         }
         const children = trace ? [] : undefined;
-        const innerHtml = serializeChildren(element, root, links, opaque, textSlots, children, collapseNewlines, visibilityCache, hiddenElements, proseState);
+        const innerHtml = serializeChildren(element, root, links, opaque, textSlots, children, collapseNewlines, visibilityCache, hiddenElements, proseState, fixedTextNodes);
         if (textSlots && !innerHtml.replace(/<[^>]*>/gu, "").trim() && !innerHtml.includes("data-flt-") && !innerHtml.includes("__FLT_")) {
             html += innerHtml;
             trace?.push({kind: "boundary", node: element, reason: "protected"});
@@ -265,20 +270,21 @@ export function serializeRichSegment(root, {fixedTextSlots = false, captureOwner
     const links = [];
     const opaque = [];
     let textSlots = fixedTextSlots ? [] : undefined;
+    const fixedTextNodes = fixedTextSlots && !captureOwnership ? [] : undefined;
     const parts = captureOwnership ? [] : undefined;
     const visibilityCache = new WeakMap();
     visibilityCache.set(root, false);
     const hiddenElements = fixedTextSlots ? new Set<Element>() : undefined;
     const proseState = fixedTextSlots && prosePunctuationSlots ? { seenText: "" } : undefined;
-    const untrimmed = serializeChildren(root, root, links, opaque, textSlots, parts, collapseNewlines, visibilityCache, hiddenElements, proseState);
+    const untrimmed = serializeChildren(root, root, links, opaque, textSlots, parts, collapseNewlines, visibilityCache, hiddenElements, proseState, fixedTextNodes);
     let html = untrimmed.trim();
     if (root.tagName === "A") {
         links.unshift(snapshotLink(root, !fixedTextSlots));
         const labelHtml = html || escapeHtml(root.textContent ?? "");
         html = `<a data-flt-link-id="0" href="${LINK_TRANSPORT_PREFIX}0"><code>__FLT_LINK_START_0__</code>${labelHtml}<code>__FLT_LINK_END_0__</code></a>`;
     }
-    if (fixedTextSlots && !captureOwnership && textSlots && textSlots.length >= 2) {
-        const coalesced = coalesceIntraWordTextSlots(root, html, textSlots, visibilityCache);
+    if (fixedTextSlots && !captureOwnership && textSlots && fixedTextNodes && (textSlots.length + fixedTextNodes.length >= 2 || fixedTextNodes.length > 0)) {
+        const coalesced = coalesceIntraWordTextSlots(root, html, textSlots, visibilityCache, fixedTextNodes);
         html = coalesced.html;
         textSlots = coalesced.textSlots;
     }

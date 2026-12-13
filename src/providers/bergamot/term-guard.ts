@@ -297,7 +297,7 @@ export function protectOnly(html: string, terms: ReadonlySet<string>): string {
 /** True when the segment carries no translatable words besides protected names. */
 export function onlyProtectedTerms(html: string): boolean {
   if (!TERM_SPAN_TEST.test(html)) return false;
-  const rest = htmlPlainText(html.replace(TERM_SPAN, "")).replace(/__FLT_LINK_(?:START|END)_\d+__/g, "");
+  const rest = htmlPlainText(html.replace(TERM_SPAN, "")).replace(TRANSPORT_SENTINEL_RE, "");
   return /^[\s\p{P}\p{S}\p{N}]*$/u.test(rest);
 }
 
@@ -327,6 +327,7 @@ const STANDALONE_LABELS: Record<string, Record<string, string>> = {
   },
 };
 
+const SINGLE_LINK_WRAPPER = /^(\s*<a\b[^>]*>\s*<code>__FLT_LINK_START_(\d+)__<\/code>)([\s\S]*)(<code>__FLT_LINK_END_\2__<\/code>\s*<\/a>\s*)$/;
 const SINGLE_SLOT = /^((?:\s*<(?:span|b|strong|i|em|u|small|mark)\b[^>]*>)*\s*)([^<>]+)(\s*(?:<\/(?:span|b|strong|i|em|u|small|mark)>\s*)*)$/;
 
 /**
@@ -336,11 +337,15 @@ const SINGLE_SLOT = /^((?:\s*<(?:span|b|strong|i|em|u|small|mark)\b[^>]*>)*\s*)(
 export function directBergamotResult(html: string, sourceLanguage: string, targetLanguage: string): string | undefined {
   if (onlyProtectedTerms(html)) return html;
   if (onlyTargetHan(html, sourceLanguage, targetLanguage)) return html;
-  const slot = html.match(SINGLE_SLOT);
+  const linkMatch = html.match(SINGLE_LINK_WRAPPER);
+  const linkPrefix = linkMatch ? linkMatch[1]! : "";
+  const innerHtml = linkMatch ? linkMatch[3]! : html;
+  const linkSuffix = linkMatch ? linkMatch[4]! : "";
+  const slot = innerHtml.match(SINGLE_SLOT);
   if (!slot) return undefined;
-  const prefix = slot[1]!;
+  const prefix = linkPrefix + slot[1]!;
   const body = slot[2]!;
-  const suffix = slot[3]!;
+  const suffix = slot[3]! + linkSuffix;
   const text = decodeHtmlText(body).trim();
   if (!text) return undefined;
   if (CAMEL_NAME.test(text)) return html;

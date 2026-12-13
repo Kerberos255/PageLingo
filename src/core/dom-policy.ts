@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { hasIntraWordSplitSibling, stripZeroWidthFormatChars } from "./coalesced-slots";
 var ROOT_TAGS = /* @__PURE__ */ new Set([
   "P",
   "LI",
@@ -240,7 +241,7 @@ export function isProtectedFilePathLink(anchor) {
   if (!(anchor instanceof HTMLAnchorElement) || !anchor.hasAttribute("href")) return false;
   // Documentation often links a literal file path without a code element.
   // A complete label matching the target path also protects labels split across spans.
-  const label = (anchor.textContent ?? "").trim();
+  const label = stripZeroWidthFormatChars(anchor.textContent ?? "").trim();
   if (!FILE_PATH_LABEL.test(label) || (anchor.protocol !== "https:" && anchor.protocol !== "http:")) return false;
   const path = anchor.pathname.split("/").map(safeDecodePathSegment).join("/");
   return path.endsWith(`/${label.replace(/^\.?\//u, "")}`);
@@ -255,7 +256,7 @@ function isProtectedCodeLabelText(node) {
 function isProtectedLinkIdentifierText(node) {
   const anchor = node.parentElement?.closest("a[href]");
   if (!(anchor instanceof HTMLAnchorElement)) return false;
-  const text = node.data.trim();
+  const text = stripZeroWidthFormatChars(node.data).trim();
   if (!text) return false;
   if (isProtectedFilePathLink(anchor)) return true;
 
@@ -268,18 +269,19 @@ function isProtectedLinkIdentifierText(node) {
     return false;
   }
   if (target.hostname.toLowerCase() !== "github.com") return false;
+  const anchorText = stripZeroWidthFormatChars(anchor.textContent ?? "").replace(/\s+/g, " ").trim();
   const hovercardType = anchor.getAttribute("data-hovercard-type") ?? "";
   const hovercardUrl = anchor.getAttribute("data-hovercard-url") ?? "";
   if (hovercardType === "user" || hovercardType === "organization") {
     const match = hovercardUrl.match(/^\/(?:users|orgs)\/([^/]+)\/hovercard(?:\?|$)/i);
     const hovercardName = match?.[1] ? safeDecodePathSegment(match[1]) : "";
-    if (hovercardName && text === hovercardName) return true;
+    if (hovercardName && (text === hovercardName || anchorText === hovercardName)) return true;
   }
   const targetParts = target.pathname.split("/").filter(Boolean).map(safeDecodePathSegment);
   const currentParts = view.location.pathname.split("/").filter(Boolean).map(safeDecodePathSegment);
   if (
     targetParts.length === 1 &&
-    text === targetParts[0] &&
+    (text === targetParts[0] || anchorText === targetParts[0]) &&
     (
       ["user", "organization"].includes(anchor.getAttribute("data-hovercard-type") ?? "") ||
       currentParts[0] === targetParts[0]
@@ -292,7 +294,7 @@ function isProtectedLinkIdentifierText(node) {
     targetParts.length === 2 &&
     targetParts[0] === currentParts[0] &&
     targetParts[1] === currentParts[1] &&
-    text === currentParts[1]
+    (text === currentParts[1] || anchorText === currentParts[1])
   ) {
     return true;
   }
@@ -300,7 +302,6 @@ function isProtectedLinkIdentifierText(node) {
     targetParts.length === 2 &&
     anchor.getAttribute("data-hovercard-type") === "repository"
   ) {
-    const anchorText = (anchor.textContent ?? "").replace(/\s+/g, " ").trim();
     if (
       text === targetParts[1] ||
       anchorText === targetParts[1] ||
@@ -319,7 +320,8 @@ function isProtectedLinkIdentifierText(node) {
     targetParts[2] === "commit"
   ) {
     const commitId = targetParts[3] ?? "";
-    if (commitId && (commitId.startsWith(text) || text.startsWith(commitId))) return true;
+    if (commitId && (commitId.startsWith(text) || text.startsWith(commitId)
+      || (/^[0-9a-f]{6,40}$/i.test(anchorText) && commitId.startsWith(anchorText)))) return true;
   }
   if (
     currentParts.length >= 2 &&
@@ -329,7 +331,6 @@ function isProtectedLinkIdentifierText(node) {
     (targetParts[2] === "tree" || targetParts[2] === "blob")
   ) {
     const decodedPath = target.pathname.split("/").map(safeDecodePathSegment).join("/");
-    const anchorText = (anchor.textContent ?? "").replace(/\\s+/g, " ").trim();
     // GitHub may render one path label as several text nodes/spans (for example
     // ".github" + "/workflows"). Protect the whole visible path if the anchor's
     // complete label matches a suffix of its tree/blob URL, then every child text
@@ -468,7 +469,7 @@ function isUnambiguousKeycapText(text) {
 }
 
 export function isStandaloneShortcutLabel(value) {
-  const text = String(value ?? "").replace(/\s+/g, " ").trim();
+  const text = stripZeroWidthFormatChars(String(value ?? "")).replace(/\s+/g, " ").trim();
   if (!text || text.length > 32) return false;
   if (STANDALONE_SHORTCUT_KEY.test(text)) return true;
   return isUnambiguousKeycapText(text);
@@ -477,7 +478,7 @@ export function isStandaloneShortcutLabel(value) {
 const STANDALONE_PACKAGE_FILENAME = /^(?:\.\/|\/)?(?:[\p{L}\p{N}._@+~-]+\/)*[\p{L}\p{N}._@+~-]+\.(?:zip|rar|7z|tar|gz|tgz|bz2|xz|exe|msi|dmg|pkg|deb|rpm|apk|ipa|jar|swf|unity3d|pck|wasm)$/iu;
 
 export function isEligibleTextNode(node, visibilityCache = undefined, stopAtAncestor = undefined) {
-  const text = node.data.trim();
+  const text = stripZeroWidthFormatChars(node.data).trim();
   if (!text || !isEligibleTextContext(node, visibilityCache, stopAtAncestor)) return false;
   // Pure counters/dates/version badges, standalone URLs/package filenames, and explicit keycaps
   // do not need translation and translating them turns technical identifiers/shortcuts into nonsense.
@@ -601,7 +602,7 @@ function promoteInlineOwner(root, doc, visibilityCache = undefined) {
       continue;
     }
     if ((MIXED_CONTAINER_TAGS.has(current.tagName) || FALLBACK_CONTAINER_TAGS.has(current.tagName) || isCustomProseContainer(current))
-      && hasDirectEligibleText(current, visibilityCache)) {
+      && (hasDirectEligibleText(current, visibilityCache) || hasIntraWordSplitSibling(owner, current, visibilityCache))) {
       owner = current;
     }
     if (isBlockBoundary) break;

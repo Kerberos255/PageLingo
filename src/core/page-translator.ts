@@ -3,6 +3,7 @@ import { collectTranslationRoots, collectTranslationRootsAsync, findTranslationR
 import { TranslationProgress } from "./translation-progress";
 import { captureSourceLayout, createSafeTranslatedFragment, mountTranslation } from "./render";
 import { escapeHtml, serializeRichSegment, sourceFingerprint, protectTerminologyHtml, applyTerminologyCorrectionsHtml, termOccurrenceCount, terminologyForText, restoreTerminologyHtml } from "./rich-segment";
+import { stripZeroWidthFormatChars } from "./coalesced-slots";
 import { TooltipController } from "./tooltip-controller";
 import { contextualTerminology, translationContextForUrl } from "./translation-context";
 import {prepareFixedTextRecord, fixedTextRecordUnchanged, clearFixedTextRecord, applyFixedTextRecord, captureControlHostLayout, needsCapturedSourceLayout, validateFixedTextRecord} from "./fixed-text-render";
@@ -732,8 +733,9 @@ export class PageTranslator {
         const lastSlot = segment.textSlots?.at(-1);
         if (lastSlot && this.#progress) this.#pendingProgress.set(root, this.#progress.show(root, lastSlot.node));
         const context = this.#wholeSentenceContext ? translationContextForUrl(this.#doc.URL) : undefined;
-        const requestTerminology = terminologyForText(this.#terminology, segment.fingerprint);
-        for (const entry of terminologyForText(contextualTerminology(context), segment.fingerprint)) {
+        const terminologySource = stripZeroWidthFormatChars(segment.fingerprint);
+        const requestTerminology = terminologyForText(this.#terminology, terminologySource);
+        for (const entry of terminologyForText(contextualTerminology(context), terminologySource)) {
             if (!requestTerminology.some(existing => existing.source.toLowerCase() === entry.source.toLowerCase())) requestTerminology.push(entry);
         }
         let translatedHtml;
@@ -849,7 +851,7 @@ export class PageTranslator {
         // engine's standalone default as an alias, but never inject the preferred target into
         // the source sentence before translation.
         const dynamicAliases = new Map();
-        const userTerms = this.#wholeSentenceContext ? [] : this.#terminology.filter((entry) => entry.mode === "replace" && (entry.origin === "user" || entry.origin === "domain") && termOccurrenceCount(segment.fingerprint, entry.source, entry.caseSensitive === true) > 0);
+        const userTerms = this.#wholeSentenceContext ? [] : this.#terminology.filter((entry) => entry.mode === "replace" && (entry.origin === "user" || entry.origin === "domain") && termOccurrenceCount(terminologySource, entry.source, entry.caseSensitive === true) > 0);
         if (userTerms.length) {
             await Promise.all(userTerms.map(async (entry) => {
                 const cacheKey = entry.source.toLocaleLowerCase();
@@ -871,7 +873,7 @@ export class PageTranslator {
             }));
         }
         if (!terminologyAppliedPerRun) {
-            translatedHtml = applyTerminologyCorrectionsHtml(this.#doc, translatedHtml, segment.fingerprint, this.#terminology, dynamicAliases);
+            translatedHtml = applyTerminologyCorrectionsHtml(this.#doc, translatedHtml, terminologySource, this.#terminology, dynamicAliases);
             if (hasBrokenTranslationHtml(translatedHtml)) {
                 throw new Error("译文包含损坏字符，已保留原文");
             }

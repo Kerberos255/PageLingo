@@ -3,7 +3,7 @@ import { isOptionalEnglishArticle } from "./translation-quality";
 import { isElementEffectivelyHidden, isHiddenInsideClosedDetails, isTranslationControl, isNestedOwnerBoundary, isTranslationDisabled } from "./dom-policy";
 import {canCollapseProseWhitespace, canWriteFrozenProseGap, isAsciiWhitespace, isAsciiWhitespaceOrEmpty} from "./collapsible-whitespace";
 import {cjkSpacingBoundaryUnchanged, cjkSpacingContextUnchanged, normalizeCjkSpacing} from "./cjk-spacing";
-import { distributeCoalescedTranslation, type CoalescedTextMember } from "./coalesced-slots";
+import { distributeCoalescedTranslation, stripZeroWidthFormatChars, type CoalescedTextMember } from "./coalesced-slots";
 import { parseHtmlBody } from "../shared/html-parser";
 
 export type CapturedSourceLayout = ReturnType<typeof captureSourceLayout>;
@@ -244,7 +244,7 @@ function recordEditsUnchanged(edits: readonly TextEdit[]): boolean {
   while (i < edits.length) {
     const first = edits[i]!;
     if (first.coalescedGroupId === undefined) {
-      if (first.translated.trim() !== first.source.trim()) return false;
+      if (stripZeroWidthFormatChars(first.translated).trim() !== stripZeroWidthFormatChars(first.source).trim()) return false;
       i += 1;
       continue;
     }
@@ -256,7 +256,7 @@ function recordEditsUnchanged(edits: readonly TextEdit[]): boolean {
       dst += edits[i]!.translated;
       i += 1;
     }
-    if (dst.trim() !== src.trim()) return false;
+    if (stripZeroWidthFormatChars(dst).trim() !== stripZeroWidthFormatChars(src).trim()) return false;
   }
   return true;
 }
