@@ -260,6 +260,12 @@ export interface TermGuardPlan {
   expected: Map<string, number>;
 }
 
+const TRANSPORT_SENTINEL_RE = /__FLT_(?:LINK_START|LINK_END|OPAQUE)_\d+__/g;
+
+function htmlTermScanText(html: string): string {
+  return htmlPlainText(html).replace(TRANSPORT_SENTINEL_RE, " ");
+}
+
 export function planTermGuard(html: string): TermGuardPlan | null {
   if (!TERM_SPAN_TEST.test(html)) return null;
   const terms = new Set<string>();
@@ -267,7 +273,7 @@ export function planTermGuard(html: string): TermGuardPlan | null {
     terms.add(decodeHtmlText(inner));
     return inner;
   });
-  const sourceText = htmlPlainText(unprotected);
+  const sourceText = htmlTermScanText(unprotected);
   const expected = new Map<string, number>();
   for (const term of terms) expected.set(term, countVerbatim(sourceText, term));
   return { unprotected, expected };
@@ -275,7 +281,7 @@ export function planTermGuard(html: string): TermGuardPlan | null {
 
 /** Terms whose verbatim occurrence count changed in the translated output. */
 export function damagedTerms(plan: TermGuardPlan, translatedHtml: string, ignore: ReadonlySet<string> = new Set()): Set<string> {
-  const text = htmlPlainText(translatedHtml);
+  const text = htmlTermScanText(translatedHtml);
   const damaged = new Set<string>();
   for (const [term, count] of plan.expected) {
     if (!ignore.has(term) && countVerbatim(text, term) !== count) damaged.add(term);

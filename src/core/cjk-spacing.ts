@@ -1,6 +1,6 @@
 import {canCollapseProseWhitespace} from "./collapsible-whitespace";
 
-interface ProseEdit {node: Text; translated: string; writePolicy?: string}
+interface ProseEdit {node: Text; translated: string; writePolicy?: string; coalescedGroupId?: number}
 const han = /\p{Script=Han}/u;
 const leftTrim = (s: string) => s.replace(/^[ \t\r\n\f]+/u, "");
 const rightTrim = (s: string) => s.replace(/[ \t\r\n\f]+$/u, "");
@@ -91,7 +91,9 @@ export function normalizeCjkSpacing(root: HTMLElement, edits: ProseEdit[], langu
   while ((node = walker.nextNode())) nodes.push(node as Text);
   for (let i = 1; i < nodes.length; i++) {
     const left = eligible.get(nodes[i - 1]!), right = eligible.get(nodes[i]!);
-    if (!left || !right || !cjkSpacingBoundaryUnchanged(left.node, right.node, root, styleCache)) continue;
+    if (!left || !right) continue;
+    if (left.coalescedGroupId !== undefined && left.coalescedGroupId === right.coalescedGroupId) continue;
+    if (!cjkSpacingBoundaryUnchanged(left.node, right.node, root, styleCache)) continue;
     const beforeLeft = left.translated, beforeRight = right.translated;
     const a = rightTrim(left.translated), b = leftTrim(right.translated);
     const last = [...a].at(-1) ?? "", first = [...b][0] ?? "";

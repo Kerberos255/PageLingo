@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { isElementEffectivelyHidden, isNestedOwnerBoundary, isEligibleTextNode, isEligibleTextContext, isTranslationDisabled, isProtectedTranslationSubtree, isProtectedFilePathLink } from "./dom-policy";
+import { coalesceIntraWordTextSlots } from "./coalesced-slots";
 import type { SourceTextSlot } from "./fixed-text-render";
 import { classifyProsePunctuation } from "./prose-punctuation";
 import { normalizeGlossaryEntry } from "../shared/settings";
@@ -263,7 +264,7 @@ export function serializeRichSegment(root, {fixedTextSlots = false, captureOwner
     if (captureOwnership && !fixedTextSlots) throw new Error("Source ownership requires fixed text slots");
     const links = [];
     const opaque = [];
-    const textSlots = fixedTextSlots ? [] : undefined;
+    let textSlots = fixedTextSlots ? [] : undefined;
     const parts = captureOwnership ? [] : undefined;
     const visibilityCache = new WeakMap();
     visibilityCache.set(root, false);
@@ -275,6 +276,11 @@ export function serializeRichSegment(root, {fixedTextSlots = false, captureOwner
         links.unshift(snapshotLink(root, !fixedTextSlots));
         const labelHtml = html || escapeHtml(root.textContent ?? "");
         html = `<a data-flt-link-id="0" href="${LINK_TRANSPORT_PREFIX}0"><code>__FLT_LINK_START_0__</code>${labelHtml}<code>__FLT_LINK_END_0__</code></a>`;
+    }
+    if (fixedTextSlots && !captureOwnership && textSlots && textSlots.length >= 2) {
+        const coalesced = coalesceIntraWordTextSlots(root, html, textSlots, visibilityCache);
+        html = coalesced.html;
+        textSlots = coalesced.textSlots;
     }
     return {
         html,

@@ -3,11 +3,19 @@ import { isOptionalEnglishArticle } from "./translation-quality";
 import { isElementEffectivelyHidden, isHiddenInsideClosedDetails, isTranslationControl, isNestedOwnerBoundary, isTranslationDisabled } from "./dom-policy";
 import {canCollapseProseWhitespace, canWriteFrozenProseGap, isAsciiWhitespace, isAsciiWhitespaceOrEmpty} from "./collapsible-whitespace";
 import {cjkSpacingBoundaryUnchanged, cjkSpacingContextUnchanged, normalizeCjkSpacing} from "./cjk-spacing";
+import { distributeCoalescedTranslation, type CoalescedTextMember } from "./coalesced-slots";
 import { parseHtmlBody } from "../shared/html-parser";
 
 export type CapturedSourceLayout = ReturnType<typeof captureSourceLayout>;
-export interface SourceTextSlot { id: number; node: Text; parent: Node; source: string; writePolicy?: "collapsible-whitespace" | "frozen-prose-gap" | "prose-punctuation" }
-interface TextEdit extends SourceTextSlot { translated: string }
+export interface SourceTextSlot {
+  id: number;
+  node: Text;
+  parent: Node;
+  source: string;
+  writePolicy?: "collapsible-whitespace" | "frozen-prose-gap" | "prose-punctuation";
+  coalescedNodes?: CoalescedTextMember[];
+}
+interface TextEdit extends SourceTextSlot { translated: string; coalescedGroupId?: number }
 const FULLWIDTH_TERMINAL_PUNCT: Record<string, string> = { ".": "。", "!": "！", "?": "？" };
 const STANDALONE_TERMINAL_PUNCT_RE = /^([ \t\r\n\f]*)([.!?])([ \t\r\n\f]*)$/u;
 export interface FixedTextRecord {
@@ -46,10 +54,22 @@ export function prepareFixedTextRecord(
   const targets = Array.from(body.querySelectorAll("[data-flt-text-id]"));
   if (targets.length !== slots.length) throw new Error("Translation text-node mapping count mismatch");
   const edits: TextEdit[] = [];
+  let nextCoalescedGroupId = 0;
   for (const slot of slots) {
     const target = targets[slot.id];
+    const members = slot.coalescedNodes;
     if (!target || target.tagName !== "SPAN" || target.getAttribute("data-flt-text-id") !== String(slot.id)
-        || target.childElementCount || !slot.node.isConnected || !root.contains(slot.node)
+        || target.childElementCount) {
+      throw new Error("Translation text-node mapping changed; original paragraph retained");
+    }
+    if (members && members.length >= 2) {
+      for (const member of members) {
+        if (!member.node.isConnected || !root.contains(member.node)
+            || member.node.parentNode !== member.parent || member.node.data !== member.source) {
+          throw new Error("Translation text-node mapping changed; original paragraph retained");
+        }
+      }
+    } else if (!slot.node.isConnected || !root.contains(slot.node)
         || slot.node.parentNode !== slot.parent || slot.node.data !== slot.source) {
       throw new Error("Translation text-node mapping changed; original paragraph retained");
     }
@@ -67,7 +87,23 @@ export function prepareFixedTextRecord(
         throw new Error("Translation prose punctuation slot mismatch");
       }
     } else if (!translated.trim() && !isOptionalEnglishArticle(slot.source)) throw new Error("Translation empty text-node translation");
-    edits.push({...slot, translated});
+    if (members && members.length >= 2) {
+      const groupId = nextCoalescedGroupId++;
+      const pieces = distributeCoalescedTranslation(translated, members, slot.node);
+      for (let i = 0; i < members.length; i += 1) {
+        const member = members[i]!;
+        edits.push({
+          id: slot.id,
+          node: member.node,
+          parent: member.parent,
+          source: member.source,
+          translated: pieces[i] ?? "",
+          coalescedGroupId: groupId,
+        });
+      }
+    } else {
+      edits.push({...slot, translated});
+    }
   }
   const snapshot = sourceNodes(root).map(node => ({node, text: node.nodeType === Node.TEXT_NODE ? node.textContent : null}));
   const originalTranslations = edits.map(edit => edit.translated);
@@ -203,6 +239,51 @@ function bilingualFragment(root: HTMLElement, record: FixedTextRecord): Document
   return fragment;
 }
 
+function recordEditsUnchanged(edits: readonly TextEdit[]): boolean {
+  let i = 0;
+  while (i < edits.length) {
+    const first = edits[i]!;
+    if (first.coalescedGroupId === undefined) {
+      if (first.translated.trim() !== first.source.trim()) return false;
+      i += 1;
+      continue;
+    }
+    const groupId = first.coalescedGroupId;
+    let src = "";
+    let dst = "";
+    while (i < edits.length && edits[i]!.coalescedGroupId === groupId) {
+      src += edits[i]!.source;
+      dst += edits[i]!.translated;
+      i += 1;
+    }
+    if (dst.trim() !== src.trim()) return false;
+  }
+  return true;
+}
+
+function joinRecordTranslatedText(edits: readonly TextEdit[]): string {
+  const parts: string[] = [];
+  let i = 0;
+  while (i < edits.length) {
+    const first = edits[i]!;
+    if (first.coalescedGroupId === undefined) {
+      const trimmed = first.translated.trim();
+      if (trimmed) parts.push(trimmed);
+      i += 1;
+      continue;
+    }
+    const groupId = first.coalescedGroupId;
+    let combined = "";
+    while (i < edits.length && edits[i]!.coalescedGroupId === groupId) {
+      combined += edits[i]!.translated;
+      i += 1;
+    }
+    const trimmed = combined.trim();
+    if (trimmed) parts.push(trimmed);
+  }
+  return parts.join(" ");
+}
+
 function usesInPlaceControlBilingual(root: HTMLElement): boolean {
   return isTranslationControl(root) || root.tagName === "A";
 }
@@ -213,7 +294,7 @@ export function needsCapturedSourceLayout(
   mode: "translation" | "bilingual",
 ): boolean {
   if (mode !== "bilingual") return false;
-  if (record.edits.every(edit => edit.translated.trim() === edit.source.trim())) return false;
+  if (recordEditsUnchanged(record.edits)) return false;
   return !usesInPlaceControlBilingual(root);
 }
 
@@ -229,7 +310,7 @@ export function captureControlHostLayout(
   styleCache?: Map<Element, CSSStyleDeclaration | null>,
 ): CapturedControlHostLayout | undefined {
   if (mode !== "bilingual" || !usesInPlaceControlBilingual(root)) return undefined;
-  if (record.edits.every(edit => edit.translated.trim() === edit.source.trim())) return undefined;
+  if (recordEditsUnchanged(record.edits)) return undefined;
   const parent = record.edits[0]?.node.parentElement;
   const host = parent && record.edits.every(edit => parent.contains(edit.node)) ? parent : root;
   let hostStyle: CSSStyleDeclaration | null | undefined;
@@ -285,7 +366,7 @@ export function applyFixedTextRecord(
   if (mode === "translation") {
     // Validate the entire paragraph before the first write; only existing Text.data changes.
     for (const edit of record.edits) edit.node.data = edit.translated;
-  } else if (record.edits.every(edit => edit.translated.trim() === edit.source.trim())) {
+  } else if (recordEditsUnchanged(record.edits)) {
     // Never inject a duplicate bilingual copy (e.g. a brand/logo inside a flex header)
     // when the translation is identical to the source text.
     record.mode = mode;
@@ -300,7 +381,7 @@ export function applyFixedTextRecord(
     if (bilingualOrder === "translation-top") node.dataset.fltOrder = "translation-top";
     node.lang = language;
     node.setAttribute("aria-hidden", "true");
-    node.textContent = record.edits.map(edit => edit.translated.trim()).filter(Boolean).join(" ");
+    node.textContent = joinRecordTranslatedText(record.edits);
     const parent = record.edits[0]?.node.parentElement;
     const host = parent && record.edits.every(edit => parent.contains(edit.node)) ? parent : root;
     const hostStyle = capturedControlHost ? null : root.ownerDocument.defaultView?.getComputedStyle(host);
