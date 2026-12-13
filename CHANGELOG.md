@@ -7,7 +7,7 @@
 - **Unified single-branch Firefox & Microsoft Edge codebase (`tools/build.mjs`, `.github/workflows/edge-package.yml`)**:
   - Merged the Microsoft Edge MV3 build pipeline, model catalog, and end-to-end verification directly into `main` so both Firefox (`dist/`) and Microsoft Edge (`dist-edge/`) build and verify from a single branch.
 - **On-demand content script splitting (`src/shared/content-feature-scripts.ts`, `src/image-translation/content-runtime.ts`, `src/video-translation/content-runtime.ts`, `src/content.ts`)**:
-  - Split image translation (`image-translation.js`, 133 KB) and video soft subtitles (`video-subtitles.js`, 193 KB) out of the always-injected content script via allow-listed `scripting.executeScript` injection, reducing `dist/content.js` from 592 KB to 381 KB (-36%) on every webpage and iframe.
+  - Split image translation (`image-translation.js`, 133 KB) and video soft subtitles (`video-subtitles.js`, 193 KB) out of the always-injected content script via allow-listed `scripting.executeScript` injection, reducing `dist/content.js` from 592 KB to 395 KB (-33%) on every webpage and iframe.
   - On Microsoft Edge, on-demand content script injection executes directly from the service worker without waking the offscreen document.
   - Removed `// @ts-nocheck` from `src/content.ts` and `src/core/translation-telemetry.ts` for strict TypeScript checking.
 
@@ -24,6 +24,12 @@
   - Upgraded language selectors in both Reader and Settings (`目标语言`, `下载语言包`, `总是翻译语言`, `跳过翻译语言`) to the compact searchable 2-column floating picker with offline-ready indicators.
 - **Balanced 1:1 Popup action buttons (`public/popup.css`)**:
   - Aligned `翻译本页` / `重新翻译` and `显示原文` to equal 1:1 widths aligned along the exact center axis of the segmented rows above, while keeping primary fill vs. secondary outline visual hierarchy.
+
+### Fixed
+
+- **Intra-word split text slots & link-edge brand protection (`src/core/coalesced-slots.ts`, `src/core/rich-segment.ts`, `src/core/fixed-text-render.ts`, `src/core/cjk-spacing.ts`, `src/providers/bergamot/term-guard.ts`)**:
+  - Coalesced adjacent text nodes split mid-word across neutral inline wrappers (such as `<span style="white-space:nowrap"><svg/>P</span>ageLingo...<span style="white-space:nowrap">e<svg/></span>` icon-glue links or SSR comment-split words) into a single logical translation slot, then re-anchored translated graphemes back into the original DOM `Text` nodes without breaking DOM ownership or icon-wrapping layout.
+  - Stripped `__FLT_LINK_START/END__` and `__FLT_OPAQUE__` transport sentinels before word-boundary checks in Bergamot `planTermGuard` / `damagedTerms` so protected brand names at the start or end of links are always preserved.
 
 ## 1.2.1 — 2026-12-08
 
