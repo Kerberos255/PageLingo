@@ -61,6 +61,11 @@ import {
   isInitialPackSettled,
   notifyLanguagePackCatalogChanged,
 } from "./shared/initial-language-pack";
+import {
+  ensureContentFeatureInjected,
+  resolveContentFeatureScript,
+  type OnDemandContentFeature,
+} from "./shared/content-feature-scripts";
 
 const bergamot = new BergamotClient();
 const externalCache = new ExternalTranslationCache();
@@ -669,6 +674,19 @@ export async function handleBackendMessage(message: RuntimeMessage, sender: brow
   if (imageResponse !== undefined) return imageResponse;
 
   if (message.type === "ping-backend") return { ok: true };
+
+  if (message.type === "ensure-content-script") {
+    const feature = (message as { feature?: unknown }).feature;
+    const file = resolveContentFeatureScript(feature);
+    const tabId = sender.tab?.id;
+    if (!file || tabId === undefined) return { ok: false, error: "无效的内容脚本请求" };
+    try {
+      await ensureContentFeatureInjected(tabId, sender.frameId ?? 0, feature as OnDemandContentFeature);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
 
   if (message.type === "get-translation-performance") {
     return { ok: true, stats: bergamot.performanceStats() };

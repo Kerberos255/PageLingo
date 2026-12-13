@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { collectTranslationRoots } from "./dom-policy";
 import { serializeRichSegment } from "./rich-segment";
 import { parseHtmlDocument } from "../shared/html-parser";
@@ -69,9 +68,14 @@ function markerBucket(markerCount: number): string {
 
 export function collectTranslationTelemetry(scope: Document | Element) {
   // Diagnostics must not insert source wrappers or invalidate live text slots.
-  const roots = collectTranslationRoots(scope, {preserveInlineContext: true});
-  const rows = roots.map((root, index) => {
-    const segment = serializeRichSegment(root);
+  const roots = collectTranslationRoots(scope, {preserveInlineContext: true}) as Element[];
+  const rows = roots.map((root: Element, index: number) => {
+    const segment = serializeRichSegment(root) as {
+      html: string;
+      fingerprint: string;
+      links: unknown[];
+      opaque: unknown[];
+    };
     const inspected = inspectSerializedHtml(segment.html);
     const textChars = normalizeTextChars(segment.fingerprint);
     const markerDensityPer100Chars = textChars > 0
@@ -105,7 +109,8 @@ export function collectTranslationTelemetry(scope: Document | Element) {
     "16+": 0,
   };
   for (const row of rows) {
-    markerBuckets[markerBucket(row.markerCandidateCount)] += 1;
+    const bucket = markerBucket(row.markerCandidateCount);
+    markerBuckets[bucket] = (markerBuckets[bucket] ?? 0) + 1;
     for (const [tag, count] of Object.entries(row.tagCounts)) {
       aggregateTags[tag] = (aggregateTags[tag] ?? 0) + count;
     }

@@ -39,6 +39,8 @@ await build({
   entryPoints: {
     ...(edge ? {} : { background: "src/background-entry.ts" }),
     content: "src/content-entry.ts",
+    "image-translation": "src/image-translation/content-runtime.ts",
+    "video-subtitles": "src/video-translation/content-runtime.ts",
     popup: "src/popup.ts",
     options: "src/options.ts",
     reader: "src/reader.ts",
@@ -105,7 +107,7 @@ if (edge) {
   manifest.icons = { ...manifest.icons, "128": "icons/pagelingo-128.png" };
   manifest.background = { service_worker: "edge-background.js" };
   await writeFile(filepath("manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
-  for (const file of ["settings.html", "popup.html"]) {
+  for (const file of ["settings.html", "popup.html", "reader.html"]) {
     const html = await readFile(filepath(file), "utf8");
     const editionHtml = html
       .replaceAll("Firefox 本地翻译", "PageLingo 本地翻译")

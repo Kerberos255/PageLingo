@@ -2,6 +2,7 @@ import { loadSettings } from "./settings";
 import { sendFrameMessage } from "./main-frame-message";
 import { isEdgeEdition } from "./edition";
 import { INITIAL_DEFAULT_PACK_KEY, isInitialPackSettled } from "./initial-language-pack";
+import { ensureContentFeatureInjected } from "./content-feature-scripts";
 
 const IMAGE_MENU_ID = "pagelingo-translate-image";
 const PAGE_MENU_ID = "pagelingo-translate-page";
@@ -184,7 +185,12 @@ export function initializeBrowserControls(): void {
       return;
     }
     if (info.menuItemId === IMAGE_MENU_ID && typeof info.srcUrl === "string") {
-      void sendFrameMessage(tab.id, info.frameId ?? 0, { type: "toggle-image-translation", srcUrl: info.srcUrl }).catch(() => undefined);
+      const frameId = info.frameId ?? 0;
+      const srcUrl = info.srcUrl;
+      void ensureContentFeatureInjected(tab.id, frameId, "image-translation")
+        .catch(() => false)
+        .then(() => sendFrameMessage(tab.id!, frameId, { type: "toggle-image-translation", srcUrl }))
+        .catch(() => undefined);
       return;
     }
     if (info.menuItemId === PAGE_MENU_ID) {

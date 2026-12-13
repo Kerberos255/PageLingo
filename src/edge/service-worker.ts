@@ -1,5 +1,6 @@
 import "./install-browser";
 import { initializeEdgeServiceWorkerControls, refreshEdgePageContextMenu } from "../shared/browser-controls";
+import { resolveContentFeatureScript } from "../shared/content-feature-scripts";
 import { edgeChrome, errorResponse, INTERNAL, listen, OFFSCREEN_URL } from "./platform";
 
 let creating: Promise<void> | undefined;
@@ -61,6 +62,15 @@ listen((message, sender) => {
   if (message.type === "edge-page-menu-state-changed") {
     if (sender.frameId !== 0 || sender.tab?.id === undefined) return;
     return refreshEdgePageContextMenu().then(() => ({ ok: true }));
+  }
+  if (message.type === "ensure-content-script") {
+    const file = resolveContentFeatureScript(message.feature);
+    const tabId = sender.tab?.id;
+    if (!file || tabId === undefined) return Promise.resolve({ ok: false, error: "无效的内容脚本请求" });
+    return edgeChrome.scripting.executeScript({
+      target: { tabId, frameIds: [sender.frameId ?? 0] },
+      files: [file],
+    }).then(() => ({ ok: true }), errorResponse);
   }
   return send("message", { payload: message, sender }).catch(errorResponse);
 });
