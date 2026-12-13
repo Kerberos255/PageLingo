@@ -12,7 +12,7 @@ describe("AMO build readability & third-party integrity guards", () => {
     expect(buildScript).not.toContain('legalComments: "none"');
     expect(buildScript).toContain("node_modules/onnxruntime-web/dist/ort.wasm.mjs");
     expect(buildScript).toContain("node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs");
-    expect(buildScript).toContain('cp("node_modules/pdfjs-dist/build/pdf.worker.mjs", "dist/vendor/pdfjs/pdf.worker.mjs")');
+    expect(buildScript).toContain('cp("node_modules/pdfjs-dist/build/pdf.worker.mjs", filepath("vendor/pdfjs/pdf.worker.mjs"))');
     expect(buildScript).toContain('format: "esm"');
     // Zero build-time patching/rewriting of third-party libraries (AMO Policy 4.8).
     expect(buildScript).not.toContain("hardenPdfJsForMv3");

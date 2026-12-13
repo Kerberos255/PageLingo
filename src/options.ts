@@ -1,3 +1,4 @@
+import { browserProduct } from "./shared/edition";
 import {
     createGlossaryId,
     glossaryEntriesToText,
@@ -958,7 +959,7 @@ function renderImageOcrStatus(current: ImageOcrStatus): void {
     const activeLabel = activeProfile?.label ?? "多语种通用（默认）";
     const layoutNote = current.docLayoutInstalled ? " · 含 PDF 版面识别" : "";
     imageStatus.textContent = !current.runtimeSupported
-        ? "当前浏览器环境不支持本地文字识别"
+        ? `当前 ${browserProduct} 环境不支持本地文字识别`
         : `${activeLabel} · ${current.installed ? "已下载" : "可下载"} ${formatBytes(current.totalBytes)}${layoutNote}`;
     imageOcrAction.textContent = current.installed ? "删除当前包" : "下载当前包";
     imageOcrAction.disabled = !current.installed && !current.runtimeSupported;
@@ -1351,7 +1352,7 @@ if (checkUpdates) {
         void (async () => {
             checkUpdates.disabled = true;
             checkUpdates.textContent = "检查中…";
-            showSaved("正在检查 Firefox 语言包更新…", 60_000);
+            showSaved("正在检查语言包更新…", 60_000);
             try {
                 const response = await sendRuntimeMessage<OptionsRuntimeResponse>({ type: "check-model-updates" });
                 if (!response?.ok || !response.catalog)

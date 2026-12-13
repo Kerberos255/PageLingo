@@ -1,3 +1,4 @@
+import { browserProduct } from "./edition";
 import { isMissingReceiver } from "./runtime-message";
 
 const pendingInjections = new Map<string, Promise<unknown>>();
@@ -18,7 +19,7 @@ export async function sendFrameMessage<T>(tabId: number, frameId: number, messag
   try {
     await injection;
   } catch {
-    throw new Error("Firefox 无法在当前页面加载 PageLingo");
+    throw new Error(`${browserProduct} 无法在当前页面加载 PageLingo`);
   } finally {
     if (pendingInjections.get(key) === injection) pendingInjections.delete(key);
   }

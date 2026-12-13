@@ -1,5 +1,7 @@
 import { loadSettings } from "./settings";
 import { sendFrameMessage } from "./main-frame-message";
+import { isEdgeEdition } from "./edition";
+import { INITIAL_DEFAULT_PACK_KEY, isInitialPackSettled } from "./initial-language-pack";
 
 const IMAGE_MENU_ID = "pagelingo-translate-image";
 const PAGE_MENU_ID = "pagelingo-translate-page";
@@ -87,6 +89,7 @@ export async function syncContextMenus(): Promise<void> {
       contexts: ["image"],
     });
   }
+  if (isEdgeEdition()) await refreshEdgePageContextMenu();
 }
 
 function sendContextMessage(
@@ -131,6 +134,28 @@ async function refreshContextMenuTitles(
   }
 }
 
+// Chromium has no onShown/refresh hook. Publish the title before the menu
+// opens, from the same top frame that the Edge page command operates on.
+let edgeMenuRefreshPending = false;
+let edgeMenuRefresh: Promise<void> | undefined;
+
+export function refreshEdgePageContextMenu(): Promise<void> {
+  edgeMenuRefreshPending = true;
+  return edgeMenuRefresh ??= Promise.resolve().then(async () => {
+    while (edgeMenuRefreshPending) {
+      edgeMenuRefreshPending = false;
+      const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+      const state = tab?.id === undefined ? undefined : await sendContextMessage(tab.id, { frameId: 0 }, {
+        type: "get-context-menu-state",
+      }).catch(() => undefined) as { pageTranslated?: boolean } | undefined;
+      if (edgeMenuRefreshPending) continue;
+      await browser.contextMenus.update(PAGE_MENU_ID, {
+        title: state?.pageTranslated ? "PageLingo · 显示原文" : "PageLingo · 翻译本页",
+      }).catch(() => undefined);
+    }
+  }).finally(() => { edgeMenuRefresh = undefined; });
+}
+
 async function handleTogglePageCommand(explicitTab?: browser.tabs.Tab): Promise<void> {
   const tab = explicitTab?.id
     ? explicitTab
@@ -163,7 +188,8 @@ export function initializeBrowserControls(): void {
       return;
     }
     if (info.menuItemId === PAGE_MENU_ID) {
-      void sendFrameMessage(tab.id, info.frameId ?? 0, { type: "toggle-page-translation" }).catch(() => undefined);
+      const frameId = isEdgeEdition() ? 0 : info.frameId ?? 0;
+      void sendFrameMessage(tab.id, frameId, { type: "toggle-page-translation" }).catch(() => undefined);
     }
   });
   browser.contextMenus.onShown?.addListener((info, tab) => {
@@ -179,5 +205,44 @@ export function initializeBrowserControls(): void {
   });
   browser.runtime.onInstalled.addListener(() => void syncContextMenus());
   browser.runtime.onStartup.addListener(() => void syncContextMenus());
-  void syncContextMenus();
+  if (isEdgeEdition()) {
+    browser.tabs.onActivated.addListener(() => void refreshEdgePageContextMenu());
+    browser.tabs.onUpdated.addListener((_tabId, change, tab) => {
+      if (tab.active && change.status) void refreshEdgePageContextMenu();
+    });
+    browser.windows.onFocusChanged.addListener(() => void refreshEdgePageContextMenu());
+    // Existing menu items persist when the MV3 worker goes idle. Avoid
+    // recreating them with their default title on every worker wake.
+    void refreshEdgePageContextMenu();
+  } else {
+    void syncContextMenus();
+  }
+}
+
+export function initializeEdgeServiceWorkerControls(
+  dispatch: (event: string, payload?: unknown) => Promise<void>,
+): void {
+  browser.runtime.onInstalled.addListener((details) => {
+    if (details.reason === "install") {
+      void browser.i18n.getAcceptLanguages().catch(() => []).then((accepted) =>
+        dispatch("install", { locale: browser.i18n.getUILanguage(), accepted }));
+    }
+  });
+  browser.runtime.onStartup.addListener(() => {
+    void browser.storage.local.get(INITIAL_DEFAULT_PACK_KEY)
+      .then((stored) => {
+        if (!isInitialPackSettled(stored[INITIAL_DEFAULT_PACK_KEY])) {
+          return dispatch("ensure-initial-pack");
+        }
+        return undefined;
+      })
+      .catch(() => undefined);
+  });
+  browser.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== "local") return;
+    if (changes.activeTranslationEngineId || changes.translationEngines) {
+      void dispatch("engine-settings");
+    }
+  });
+  initializeBrowserControls();
 }

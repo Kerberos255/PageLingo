@@ -1,5 +1,11 @@
+import { localTranslationEngineLabel, isEdgeEdition } from "./shared/edition";
 import { sendRuntimeMessage } from "./shared/runtime-message";
-import { requestExternalAuthenticationConsent, requestExternalTranslationConsent } from "./shared/data-consent";
+import {
+  hasAnyEdgeExternalConsent,
+  requestExternalAuthenticationConsent,
+  requestExternalTranslationConsent,
+  revokeEdgeExternalConsent,
+} from "./shared/data-consent";
 import { showOptionsToast } from "./options-toast";
 import {
   BUILTIN_GOOGLE_ENGINE_ID,
@@ -271,7 +277,7 @@ function renderActiveSelect(): void {
   if (!activeSelect) return;
   activeSelect.replaceChildren();
   const builtins: Array<{ id: string; label: string }> = [
-    { id: LOCAL_TRANSLATION_ENGINE_ID, label: "Firefox 本地翻译" },
+    { id: LOCAL_TRANSLATION_ENGINE_ID, label: localTranslationEngineLabel },
     { id: BUILTIN_MICROSOFT_ENGINE_ID, label: "微软翻译" },
     { id: BUILTIN_GOOGLE_ENGINE_ID, label: "Google 翻译" },
   ];
@@ -387,7 +393,7 @@ async function setActive(id: string): Promise<void> {
     await requestState({ type: "set-active-translation-engine", id });
     notify(
       id === LOCAL_TRANSLATION_ENGINE_ID
-        ? "已切换到 Firefox 本地翻译"
+        ? `已切换到 ${localTranslationEngineLabel}`
         : id === BUILTIN_MICROSOFT_ENGINE_ID
           ? "已切换到微软翻译"
           : id === BUILTIN_GOOGLE_ENGINE_ID
@@ -593,6 +599,25 @@ async function refreshTranslationEngines(): Promise<void> {
 }
 
 export async function initializeTranslationEngines(): Promise<void> {
+  if (isEdgeEdition()) {
+    const revoke = document.querySelector<HTMLButtonElement>("#edge-revoke-consent");
+    if (revoke) {
+      const syncRevokeVisibility = async () => {
+        revoke.hidden = !(await hasAnyEdgeExternalConsent());
+      };
+      await syncRevokeVisibility();
+      revoke.addEventListener("click", () => void revokeEdgeExternalConsent()
+        .then(() => syncRevokeVisibility())
+        .then(() => setActive(LOCAL_TRANSLATION_ENGINE_ID))
+        .catch((error) => notify(String(error), 5000, true)));
+      browser.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName !== "local") return;
+        if (changes.edgeConsentWebsiteContent || changes.edgeConsentAuthenticationInfo) {
+          void syncRevokeVisibility().catch(() => {});
+        }
+      });
+    }
+  }
   typeSelect?.addEventListener("change", () => {
     if (!editingEngineId) applyPreset();
     else updateConditionalFields();

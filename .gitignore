@@ -15,3 +15,5 @@ __pycache__/
 
 # Local build and browser-test artifacts
 artifacts/
+
+/dist-edge/
