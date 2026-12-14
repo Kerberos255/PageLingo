@@ -123,7 +123,7 @@ textarea { resize: vertical; min-height: 76px; line-height: 1.5; }
 .rule-priority { margin: 10px 0 0; }
 
 .exception-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
-.exception-add button {
+.exception-add button:not(.pl-select-trigger) {
   padding: 5px 12px;
   border: 1px solid var(--line);
   border-radius: 7px;
@@ -132,7 +132,7 @@ textarea { resize: vertical; min-height: 76px; line-height: 1.5; }
   font-weight: 620;
   cursor: pointer;
 }
-.exception-add button:hover { border-color: var(--accent); }
+.exception-add button:not(.pl-select-trigger):hover { border-color: var(--accent); }
 .empty-state { color: var(--muted); font-size: 12px; }
 
 .shortcut-kbd {
@@ -230,7 +230,7 @@ textarea { resize: vertical; min-height: 76px; line-height: 1.5; }
   gap: 10px;
 }
 
-.pack-download-row button {
+.pack-download-row button:not(.pl-select-trigger) {
   padding: 8px 16px;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -239,12 +239,12 @@ textarea { resize: vertical; min-height: 76px; line-height: 1.5; }
   font-weight: 650;
 }
 
-.pack-download-row button:hover:not(:disabled) {
+.pack-download-row button:not(.pl-select-trigger):hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent);
 }
 
-.pack-download-row button:disabled {
+.pack-download-row button:not(.pl-select-trigger):disabled {
   cursor: wait;
   opacity: .55;
 }
@@ -1009,7 +1009,7 @@ textarea { resize: vertical; min-height: 76px; line-height: 1.5; }
 /* Explicit settings baseline for the Edge package, including form controls. */
 body.edge-settings { font-size: 14px; }
 .edge-settings .section-heading p,
-.edge-settings .pack-download-row :is(select, button) { font-size: 14px; }
+.edge-settings .pack-download-row :is(select, button:not(.pl-select-trigger)) { font-size: 14px; }
 
 .edge-settings .active-engine-row {
   display: grid;

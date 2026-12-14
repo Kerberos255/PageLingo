@@ -293,4 +293,25 @@ describe("glossary file import & export", () => {
     ]);
     expect(txt).toBe("TypeScript\nGateway = 网关\n");
   });
+
+  it("handles TSV commas, missing-source rows, spaces before quoted cells, and embedded cell newlines cleanly", async () => {
+    const tsvFile = new File(["TypeScript\nApple, Inc.\n\t缺左列\n"], "terms.tsv", { type: "text/tab-separated-values" });
+    const tsvResult = await importGlossaryFile(tsvFile);
+    expect(tsvResult.format).toBe("tsv");
+    expect(tsvResult.importedCount).toBe(2);
+    expect(tsvResult.skippedInvalid).toBe(1);
+    expect(tsvResult.entries).toEqual([
+      { source: "TypeScript", target: "TypeScript", mode: "protect", caseSensitive: true },
+      { source: "Apple, Inc.", target: "Apple, Inc.", mode: "protect", caseSensitive: true },
+    ]);
+
+    const csvFile = new File(['Gateway, "网关, 入口"\n"foo\nbar",译文\n,缺左列\n'], "spaced.csv", { type: "text/csv" });
+    const csvResult = await importGlossaryFile(csvFile);
+    expect(csvResult.importedCount).toBe(2);
+    expect(csvResult.skippedInvalid).toBe(1);
+    expect(csvResult.entries).toEqual([
+      { source: "Gateway", target: "网关, 入口", mode: "replace", caseSensitive: false },
+      { source: "foo bar", target: "译文", mode: "replace", caseSensitive: false },
+    ]);
+  });
 });

@@ -62,6 +62,7 @@ function isHeaderRow(col1: string, col2: string): boolean {
 }
 
 function detectCsvDelimiter(text: string, fallback: "," | "\t"): "," | "\t" | ";" {
+  if (fallback === "\t") return "\t";
   const firstLines = text.split(/\r?\n/).filter((line) => line.trim() && !line.trim().startsWith("#")).slice(0, 5);
   if (firstLines.length === 0) return fallback;
   let tabs = 0;
@@ -80,8 +81,8 @@ function detectCsvDelimiter(text: string, fallback: "," | "\t"): "," | "\t" | ";
     }
   }
   if (tabs >= commas && tabs >= semis && tabs > 0) return "\t";
-  if (commas >= semis && commas > 0) return ",";
-  if (semis > 0) return ";";
+  if (commas > 0) return ",";
+  if (semis >= Math.min(2, firstLines.length)) return ";";
   return fallback;
 }
 
@@ -108,7 +109,8 @@ export function parseDelimitedRows(rawText: string, delimiter: string): string[]
       }
       continue;
     }
-    if (ch === '"' && cell.length === 0) {
+    if (ch === '"' && cell.trim().length === 0) {
+      cell = "";
       inQuotes = true;
     } else if (ch === delimiter) {
       row.push(cell);
@@ -147,10 +149,18 @@ function rowsToGlossaryEntries(
   let seenNonBlank = false;
 
   for (const row of rows) {
-    const col1 = (row[0] ?? "").trim();
-    const col2 = (row[1] ?? "").trim();
-    if (!col1 || col1.startsWith("#")) {
+    const col1 = (row[0] ?? "").replace(/\r?\n+/g, " ").trim();
+    const col2 = (row[1] ?? "").replace(/\r?\n+/g, " ").trim();
+    if (!col1 && !col2) {
       skippedBlankOrComment += 1;
+      continue;
+    }
+    if (col1.startsWith("#")) {
+      skippedBlankOrComment += 1;
+      continue;
+    }
+    if (!col1) {
+      skippedInvalid += 1;
       continue;
     }
     if (!seenNonBlank) {
@@ -160,7 +170,7 @@ function rowsToGlossaryEntries(
         continue;
       }
     }
-    if (!/[\p{L}\p{N}]/u.test(col1)) {
+    if (!/[\p{L}\p{N}]/u.test(col1) || (col2 && !/[\p{L}\p{N}]/u.test(col2))) {
       skippedInvalid += 1;
       continue;
     }
@@ -298,24 +308,25 @@ export function parseTxtGlossary(rawText: string): GlossaryImportResult {
   let seenNonBlank = false;
 
   for (const rawLine of rawLines) {
-    const trimmed = rawLine.trim();
-    if (!trimmed || trimmed.startsWith("#")) {
+    const trimmedNoTab = rawLine.replace(/^[ \r\n]+|[ \r\n]+$/g, "");
+    if (!trimmedNoTab || trimmedNoTab.startsWith("#")) {
       skippedBlankOrComment += 1;
       continue;
     }
     if (!seenNonBlank) {
       seenNonBlank = true;
-      const match = trimmed.match(/^(.+?)\s*(?:=>|=|\t)\s*(.+)$/);
+      const trimmed = trimmedNoTab.trim();
+      const match = trimmedNoTab.match(/^(.+?)\s*(?:\t|=>|=)\s*(.+)$/);
       if (match && isHeaderRow(match[1] ?? "", match[2] ?? "")) {
         skippedHeader = true;
         continue;
       }
-      if (!match && isHeaderRow(trimmed, "")) {
+      if (!match && !trimmedNoTab.includes("\t") && isHeaderRow(trimmed, "")) {
         skippedHeader = true;
         continue;
       }
     }
-    keptLines.push(trimmed);
+    keptLines.push(trimmedNoTab);
   }
 
   const analysis = analyzeGlossaryEditorText(keptLines.join("\n"));

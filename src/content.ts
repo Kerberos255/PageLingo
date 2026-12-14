@@ -449,6 +449,7 @@ async function ensureImageRuntime(): Promise<PageLingoImageRuntime> {
 }
 
 const KNOWN_VIDEO_HOST_RE = /(?:^|\.)(?:youtube\.com|youtu\.be|youtube-nocookie\.com|bilibili\.com)$/i;
+let videoSubtitleEnabled = false;
 let videoFeatureRequested = false;
 let videoMediaListenersAttached = false;
 
@@ -471,12 +472,13 @@ function requestVideoSubtitleScript(): void {
 }
 
 function handleDynamicVideoEvent(event: Event): void {
-  if (event.target instanceof HTMLVideoElement) {
+  if (videoSubtitleEnabled && event.target instanceof HTMLVideoElement) {
     requestVideoSubtitleScript();
   }
 }
 
 function syncVideoSubtitleLoader(enabled: boolean): void {
+  videoSubtitleEnabled = enabled;
   if (!enabled) return;
   if (pageMayHaveVideo()) {
     requestVideoSubtitleScript();
@@ -677,7 +679,7 @@ browser.storage.onChanged.addListener((changes, areaName) => {
   }
   if (changes.videoSubtitle) {
     const nextVideo = changes.videoSubtitle.newValue as { enabled?: unknown } | undefined;
-    if (nextVideo?.enabled === true) syncVideoSubtitleLoader(true);
+    syncVideoSubtitleLoader(nextVideo?.enabled === true);
   }
   if (!translator) return;
   if (changes.displayMode) {

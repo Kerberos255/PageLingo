@@ -656,6 +656,7 @@ async function changePack(pack: LanguagePackInfo, button: HTMLButtonElement, for
         packs = packs.map((item) => item.language === pack.language ? response.pack as LanguagePackInfo : item);
         renderPacks();
         renderPackPicker();
+        syncCachedLanguageDots();
         showSaved(deleting ? `已删除 ${pack.label}` : `已下载 ${pack.label}`);
     }
     catch (error) {
@@ -1253,6 +1254,7 @@ async function initialize(): Promise<void> {
 }
 
 function selectSettingsPage(pageId: string): void {
+    settingsLangPickers.close();
     const next = pages.some((page) => page.id === pageId) ? pageId : "translation";
     for (const page of pages)
         page.classList.toggle("active", page.id === next);
@@ -1380,11 +1382,18 @@ glossaryImportFileInput?.addEventListener("change", () => {
 glossaryEntriesTextarea?.addEventListener("input", () => renderGlossaryEntryStats());
 glossarySplitDelimitedButton?.addEventListener("click", () => {
     if (!glossaryEntriesTextarea) return;
-    const before = analyzeGlossaryEditorText(glossaryEntriesTextarea.value).validCount;
-    glossaryEntriesTextarea.value = splitDelimitedGlossaryLines(glossaryEntriesTextarea.value);
+    const beforeRaw = glossaryEntriesTextarea.value;
+    const before = analyzeGlossaryEditorText(beforeRaw).validCount;
+    const nextRaw = splitDelimitedGlossaryLines(beforeRaw);
+    if (nextRaw === beforeRaw.trim()) {
+        renderGlossaryEntryStats();
+        showSaved("当前没有需要拆分的连写条目");
+        return;
+    }
+    glossaryEntriesTextarea.value = nextRaw;
     renderGlossaryEntryStats();
-    const after = analyzeGlossaryEditorText(glossaryEntriesTextarea.value).validCount;
-    setGlossaryImportSummary(`已按顿号/逗号拆分：由 ${before} 行拆分为 ${after} 条去重有效条目`);
+    const after = analyzeGlossaryEditorText(nextRaw).validCount;
+    setGlossaryImportSummary(`已按顿号/逗号拆分：由 ${before} 条拆分为 ${after} 条去重有效条目`);
     showSaved(`已拆分为 ${after} 条有效条目`);
 });
 glossaryPreviewSearch?.addEventListener("input", () => renderGlossaryPreview());

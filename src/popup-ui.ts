@@ -406,6 +406,7 @@ export function createPopupPopoverController(options: {
     }
   });
   langSearch?.addEventListener("keydown", (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") {
       event.preventDefault();
       close(true);

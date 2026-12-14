@@ -249,7 +249,7 @@ async function refreshEngines(): Promise<void> {
 }
 
 function engineLabel(id: string): string {
-  if (id === LOCAL_TRANSLATION_ENGINE_ID) return "Firefox 本地翻译";
+  if (id === LOCAL_TRANSLATION_ENGINE_ID) return localTranslationEngineLabel;
   if (id === BUILTIN_MICROSOFT_ENGINE_ID) return "微软翻译";
   if (id === BUILTIN_GOOGLE_ENGINE_ID) return "Google 翻译";
   return configuredEngines.find((item) => item.id === id)?.name ?? "外部翻译引擎";

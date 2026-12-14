@@ -24,6 +24,7 @@ interface Binding {
   select: HTMLSelectElement;
   trigger: HTMLButtonElement;
   labelEl: HTMLSpanElement;
+  fieldLabel: string;
   config: AttachFloatingSelectConfig;
 }
 
@@ -111,7 +112,11 @@ export function createSearchableSelectController(doc: Document = document): Floa
     const selected = binding.select.selectedOptions[0]
       ?? Array.from(binding.select.options).find((opt) => opt.value === binding.select.value)
       ?? binding.select.options[0];
-    binding.labelEl.textContent = selected?.textContent?.trim() || "—";
+    const selectedLabel = selected?.textContent?.trim() || "—";
+    binding.labelEl.textContent = selectedLabel;
+    if (binding.fieldLabel) {
+      binding.trigger.setAttribute("aria-label", `${binding.fieldLabel}：${selectedLabel}`);
+    }
     binding.trigger.disabled = binding.select.disabled || binding.select.options.length === 0;
     binding.trigger.hidden = binding.select.hidden;
   }
@@ -123,10 +128,15 @@ export function createSearchableSelectController(doc: Document = document): Floa
     popover.hidden = true;
   }
 
-  function positionPopover(binding: Binding): void {
+  function positionPopover(binding: Binding, closeIfOffscreen = false): void {
     const rect = binding.trigger.getBoundingClientRect();
     const viewW = window.innerWidth || 1024;
     const viewH = window.innerHeight || 768;
+    const hasLayout = rect.width > 0 || rect.height > 0 || rect.top !== 0 || rect.bottom !== 0;
+    if (closeIfOffscreen && hasLayout && (rect.bottom < 0 || rect.top > viewH || (rect.width === 0 && rect.height === 0))) {
+      close();
+      return;
+    }
     const isLang = binding.config.kind === "language";
     const width = Math.min(
       viewW - 24,
@@ -135,8 +145,8 @@ export function createSearchableSelectController(doc: Document = document): Floa
     popover.style.width = `${width}px`;
 
     const estimatedHeight = isLang ? 320 : Math.min(260, binding.select.options.length * 36 + 24);
-    const spaceBelow = viewH - rect.bottom - 12;
-    const spaceAbove = rect.top - 12;
+    const spaceBelow = Math.max(0, viewH - rect.bottom - 12);
+    const spaceAbove = Math.max(0, rect.top - 12);
     const openUp = spaceBelow < Math.min(230, estimatedHeight) && spaceAbove > spaceBelow;
 
     let left = rect.left;
@@ -144,16 +154,17 @@ export function createSearchableSelectController(doc: Document = document): Floa
     if (left < 12) left = 12;
 
     popover.style.left = `${Math.round(left)}px`;
+    const chromeH = isLang ? 56 : 16;
     if (openUp) {
-      const maxListH = Math.max(120, Math.min(272, spaceAbove - (isLang ? 56 : 16)));
+      const maxListH = Math.max(88, Math.min(272, spaceAbove - chromeH));
       listEl.style.maxHeight = `${Math.round(maxListH)}px`;
       popover.style.top = "auto";
-      popover.style.bottom = `${Math.round(viewH - rect.top + 6)}px`;
+      popover.style.bottom = `${Math.max(8, Math.round(viewH - rect.top + 6))}px`;
     } else {
-      const maxListH = Math.max(120, Math.min(272, spaceBelow - (isLang ? 56 : 16)));
+      const maxListH = Math.max(88, Math.min(272, spaceBelow - chromeH));
       listEl.style.maxHeight = `${Math.round(maxListH)}px`;
       popover.style.bottom = "auto";
-      popover.style.top = `${Math.round(rect.bottom + 6)}px`;
+      popover.style.top = `${Math.max(8, Math.round(rect.bottom + 6))}px`;
     }
   }
 
@@ -285,7 +296,7 @@ export function createSearchableSelectController(doc: Document = document): Floa
     if (isLang) renderLanguageList(binding, "");
     else renderEngineList(binding);
     popover.hidden = false;
-    positionPopover(binding);
+    positionPopover(binding, false);
     if (isLang) {
       searchInput.focus();
     } else {
@@ -301,7 +312,7 @@ export function createSearchableSelectController(doc: Document = document): Floa
   });
 
   searchInput.addEventListener("keydown", (event) => {
-    if (!activeBinding) return;
+    if (!activeBinding || event.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") {
       event.preventDefault();
       const trigger = activeBinding.trigger;
@@ -322,7 +333,7 @@ export function createSearchableSelectController(doc: Document = document): Floa
   });
 
   listEl.addEventListener("keydown", (event) => {
-    if (!activeBinding) return;
+    if (!activeBinding || event.isComposing || event.keyCode === 229) return;
     const buttons = Array.from(listEl.querySelectorAll<HTMLButtonElement>(".pl-float-item"));
     const idx = buttons.indexOf(doc.activeElement as HTMLButtonElement);
     if (event.key === "Escape") {
@@ -351,6 +362,24 @@ export function createSearchableSelectController(doc: Document = document): Floa
     }
   });
 
+  doc.addEventListener("keydown", (event) => {
+    if (!activeBinding || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      const trigger = activeBinding.trigger;
+      close();
+      trigger.focus();
+    }
+  });
+
+  doc.addEventListener("focusin", (event) => {
+    if (!activeBinding) return;
+    const target = event.target as Node | null;
+    if (!target) return;
+    if (popover.contains(target) || activeBinding.trigger.contains(target)) return;
+    close();
+  });
+
   doc.addEventListener("pointerdown", (event) => {
     if (!activeBinding) return;
     const target = event.target as Node | null;
@@ -360,12 +389,12 @@ export function createSearchableSelectController(doc: Document = document): Floa
   });
 
   window.addEventListener("resize", () => {
-    if (activeBinding) positionPopover(activeBinding);
+    if (activeBinding) positionPopover(activeBinding, true);
   }, { passive: true });
   window.addEventListener("scroll", (event) => {
     if (!activeBinding) return;
     if (event.target instanceof Node && popover.contains(event.target)) return;
-    positionPopover(activeBinding);
+    positionPopover(activeBinding, true);
   }, { capture: true, passive: true });
 
   return {
@@ -379,8 +408,18 @@ export function createSearchableSelectController(doc: Document = document): Floa
       trigger.className = config.className ? `pl-select-trigger ${config.className}` : "pl-select-trigger";
       trigger.setAttribute("aria-haspopup", "listbox");
       trigger.setAttribute("aria-expanded", "false");
-      const ariaLabel = select.getAttribute("aria-label");
-      if (ariaLabel) trigger.setAttribute("aria-label", ariaLabel);
+
+      let fieldLabel = select.getAttribute("aria-label")?.trim() || "";
+      if (select.id) {
+        const escapedId = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+          ? CSS.escape(select.id)
+          : select.id.replace(/["\\]/g, "\\$&");
+        const labels = doc.querySelectorAll<HTMLLabelElement>(`label[for="${escapedId}"]`);
+        for (const label of labels) {
+          label.htmlFor = trigger.id;
+          if (!fieldLabel) fieldLabel = label.textContent?.trim() || "";
+        }
+      }
 
       const labelEl = doc.createElement("span");
       labelEl.className = "pl-select-trigger-label";
@@ -391,7 +430,7 @@ export function createSearchableSelectController(doc: Document = document): Floa
       select.setAttribute("aria-hidden", "true");
       select.insertAdjacentElement("afterend", trigger);
 
-      const binding: Binding = { select, trigger, labelEl, config };
+      const binding: Binding = { select, trigger, labelEl, fieldLabel, config };
       bindings.push(binding);
       trigger.addEventListener("click", () => open(binding));
       select.addEventListener("change", () => syncBinding(binding));

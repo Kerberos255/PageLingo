@@ -67,6 +67,50 @@ describe("glossary valid-entry analysis and delimited list splitting", () => {
     expect(after.suspiciousLineCount).toBe(0);
     expect(after.invalidCount).toBe(0);
   });
+
+  it("handles URLs, CLI flags, tab-first precedence, invalid targets, and preserves replace rules & single-comma names on split", () => {
+    const raw = [
+      "https://example.com/search?q=pagelingo",
+      "--std=c++20",
+      "--mode=strict = 严格模式",
+      "foo=bar\t译文",
+      "\t缺左列",
+      "foo==",
+      "This is a long single technical term without any comma separators at all",
+    ].join("\n");
+    const analysis = analyzeGlossaryEditorText(raw);
+    expect(analysis.validCount).toBe(5);
+    expect(analysis.invalidCount).toBe(2);
+    expect(analysis.suspiciousLineCount).toBe(0);
+    expect(analysis.entries).toEqual([
+      { source: "https://example.com/search?q=pagelingo", target: "https://example.com/search?q=pagelingo", mode: "protect", caseSensitive: true },
+      { source: "--std=c++20", target: "--std=c++20", mode: "protect", caseSensitive: true },
+      { source: "--mode=strict", target: "严格模式", mode: "replace", caseSensitive: false },
+      { source: "foo=bar", target: "译文", mode: "replace", caseSensitive: false },
+      { source: "This is a long single technical term without any comma separators at all", target: "This is a long single technical term without any comma separators at all", mode: "protect", caseSensitive: true },
+    ]);
+
+    const txtParsed = parseTxtGlossary("\t缺左列\nfoo=bar\t译文\n");
+    expect(txtParsed.importedCount).toBe(1);
+    expect(txtParsed.skippedInvalid).toBe(1);
+
+    const mixed = [
+      "Gateway = 网关",
+      "Apple, Inc.",
+      "Gateway、Router、Switch",
+    ].join("\n");
+    const split = splitDelimitedGlossaryLines(mixed);
+    expect(split).toBe([
+      "Gateway = 网关",
+      "Apple, Inc.",
+      "Router",
+      "Switch",
+    ].join("\n"));
+    const afterSplit = analyzeGlossaryEditorText(split);
+    expect(afterSplit.validCount).toBe(4);
+    expect(afterSplit.replaceCount).toBe(1);
+    expect(afterSplit.duplicateCount).toBe(0);
+  });
 });
 
 describe("on-demand content script allow-list", () => {
@@ -108,7 +152,11 @@ describe("robust image target discovery", () => {
 });
 
 describe("shared searchable floating select controller", () => {
-  it("enhances language and engine selects with search filtering, cached dots, badges, and native change events", () => {
+  it("enhances language and engine selects with search filtering, cached dots, badges, label retargeting, IME guard, and Escape/focus dismissal", () => {
+    const labelForLang = document.createElement("label");
+    labelForLang.htmlFor = "test-lang";
+    labelForLang.textContent = "目标语言";
+
     const langSelect = document.createElement("select");
     langSelect.id = "test-lang";
     const langPairs: Array<[string, string]> = [
@@ -127,6 +175,7 @@ describe("shared searchable floating select controller", () => {
 
     const engineSelect = document.createElement("select");
     engineSelect.id = "test-engine";
+    engineSelect.setAttribute("aria-label", "翻译引擎");
     const enginePairs: Array<[string, string]> = [
       ["firefox-local", "Firefox 本地翻译"],
       ["builtin-microsoft-free", "微软翻译"],
@@ -138,7 +187,10 @@ describe("shared searchable floating select controller", () => {
       opt.textContent = label;
       engineSelect.append(opt);
     }
-    document.body.append(langSelect, engineSelect);
+    const outsideBtn = document.createElement("button");
+    outsideBtn.type = "button";
+    outsideBtn.textContent = "Outside";
+    document.body.append(labelForLang, langSelect, engineSelect, outsideBtn);
 
     const controller = createSearchableSelectController(document);
     const langTrigger = controller.attach(langSelect, { kind: "language" });
@@ -146,6 +198,9 @@ describe("shared searchable floating select controller", () => {
     controller.setCachedLanguages(["zh-Hans", "en"]);
 
     expect(langSelect.classList.contains("pl-backed-select")).toBe(true);
+    expect(labelForLang.htmlFor).toBe("test-lang-trigger");
+    expect(langTrigger.getAttribute("aria-label")).toBe("目标语言：简体中文");
+    expect(engineTrigger.getAttribute("aria-label")).toBe("翻译引擎：Firefox 本地翻译");
     expect(langTrigger.textContent).toContain("简体中文");
 
     const onChange = vi.fn();
@@ -157,6 +212,12 @@ describe("shared searchable floating select controller", () => {
     expect(popover.querySelectorAll(".pl-float-cached-dot")).toHaveLength(2);
 
     const search = popover.querySelector<HTMLInputElement>("input[type='search']")!;
+    // Active IME composition Enter/Escape must NOT select or dismiss.
+    const imeEnter = new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true });
+    search.dispatchEvent(imeEnter);
+    expect(popover.hidden).toBe(false);
+    expect(langSelect.value).toBe("zh-Hans");
+
     search.value = "ja";
     search.dispatchEvent(new Event("input"));
     const items = popover.querySelectorAll<HTMLButtonElement>(".pl-float-item");
@@ -166,12 +227,24 @@ describe("shared searchable floating select controller", () => {
     items[0]!.click();
     expect(langSelect.value).toBe("ja");
     expect(langTrigger.textContent).toContain("日语");
+    expect(langTrigger.getAttribute("aria-label")).toBe("目标语言：日语");
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(popover.hidden).toBe(true);
 
+    // Document-level Escape closes popover even when focus isn't inside search/list.
     engineTrigger.click();
+    expect(popover.hidden).toBe(false);
     const badges = Array.from(popover.querySelectorAll(".pl-float-badge")).map((el) => el.textContent);
     expect(badges).toEqual(["离线", "在线", "API"]);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(popover.hidden).toBe(true);
+
+    // Tabbing / focusing outside closes popover cleanly.
+    langTrigger.click();
+    expect(popover.hidden).toBe(false);
+    outsideBtn.focus();
+    outsideBtn.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(popover.hidden).toBe(true);
     controller.close();
   });
 });

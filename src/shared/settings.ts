@@ -203,9 +203,74 @@ export interface GlossaryTextAnalysis {
     totalLines: number;
 }
 
-const GLOSSARY_SEPARATOR_RE = /^(.+?)\s*(?:=>|=|\t)\s*(.+)$/;
-const GLOSSARY_HAS_SEPARATOR_RE = /(?:=>|=|\t)/;
 const GLOSSARY_LIST_DELIM_RE = /[、，,;；]/g;
+const GLOSSARY_PROTECTED_EQUALS_TOKEN_RE = /^(?:https?:\/\/\S+|--?[A-Za-z0-9_.-]+=\S+)$/i;
+
+function splitGlossaryRuleLine(rawLine: string): { kind: "empty" | "comment" | "rule" | "malformed" | "protect"; source: string; target: string } {
+    const trimmedNoTab = rawLine.replace(/^[ \r\n]+|[ \r\n]+$/g, "");
+    if (!trimmedNoTab) return { kind: "empty", source: "", target: "" };
+    if (trimmedNoTab.startsWith("#")) return { kind: "comment", source: "", target: "" };
+
+    // 1. Tab separator has highest precedence (supports source terms containing `=` in TSV/TXT).
+    const tabIdx = trimmedNoTab.indexOf("\t");
+    if (tabIdx >= 0) {
+        const source = trimmedNoTab.slice(0, tabIdx).trim();
+        const target = trimmedNoTab.slice(tabIdx + 1).trim();
+        if (!source || !target || !/[\p{L}\p{N}]/u.test(source) || !/[\p{L}\p{N}]/u.test(target)) {
+            return { kind: "malformed", source: "", target: "" };
+        }
+        return { kind: "rule", source, target };
+    }
+
+    const line = trimmedNoTab.trim();
+    // 2. Explicit `=>` separator.
+    const arrowIdx = line.indexOf("=>");
+    if (arrowIdx >= 0) {
+        const source = line.slice(0, arrowIdx).trim();
+        const target = line.slice(arrowIdx + 2).trim();
+        if (!source || !target || !/[\p{L}\p{N}]/u.test(source) || !/[\p{L}\p{N}]/u.test(target)) {
+            return { kind: "malformed", source: "", target: "" };
+        }
+        return { kind: "rule", source, target };
+    }
+
+    // 3. Spaced ` = ` separator (allows `--mode=strict = 严格模式` without splitting on the flag's `=`).
+    const spacedEqMatch = /\s+=\s+/.exec(line);
+    if (spacedEqMatch) {
+        const source = line.slice(0, spacedEqMatch.index).trim();
+        const target = line.slice(spacedEqMatch.index + spacedEqMatch[0].length).trim();
+        if (!source || !target || !/[\p{L}\p{N}]/u.test(source) || !/[\p{L}\p{N}]/u.test(target)) {
+            return { kind: "malformed", source: "", target: "" };
+        }
+        return { kind: "rule", source, target };
+    }
+
+    // 4. Unspaced `=`: keep standalone URLs (`https://...?q=1`) and CLI flags (`--std=c++20`) as protect terms.
+    if (line.includes("=")) {
+        if (GLOSSARY_PROTECTED_EQUALS_TOKEN_RE.test(line)) {
+            return { kind: "protect", source: line, target: line };
+        }
+        const eqIdx = line.indexOf("=");
+        const source = line.slice(0, eqIdx).trim();
+        const target = line.slice(eqIdx + 1).trim();
+        if (!source || !target || !/[\p{L}\p{N}]/u.test(source) || !/[\p{L}\p{N}]/u.test(target)) {
+            return { kind: "malformed", source: "", target: "" };
+        }
+        return { kind: "rule", source, target };
+    }
+
+    if (!/[\p{L}\p{N}]/u.test(line)) {
+        return { kind: "malformed", source: "", target: "" };
+    }
+    return { kind: "protect", source: line, target: line };
+}
+
+function isSplittableGlossaryList(source: string): boolean {
+    if (source.includes("、")) return true;
+    const delimMatches = source.match(GLOSSARY_LIST_DELIM_RE);
+    if (!delimMatches) return false;
+    return delimMatches.length >= 2 || source.length > 48;
+}
 
 export function analyzeGlossaryEditorText(text: string): GlossaryTextAnalysis {
     const raw = String(text || "");
@@ -216,33 +281,18 @@ export function analyzeGlossaryEditorText(text: string): GlossaryTextAnalysis {
     let blankOrCommentCount = 0;
 
     for (const rawLine of rawLines) {
-        const line = rawLine.trim();
-        if (!line || line.startsWith("#")) {
+        const parsed = splitGlossaryRuleLine(rawLine);
+        if (parsed.kind === "empty" || parsed.kind === "comment") {
             blankOrCommentCount += 1;
             continue;
         }
-        let entry: GlossaryEntry | null = null;
-        const match = line.match(GLOSSARY_SEPARATOR_RE);
-        if (match) {
-            const source = (match[1] ?? "").trim();
-            const target = (match[2] ?? "").trim();
-            if (!source || !target || !/[\p{L}\p{N}]/u.test(source)) {
-                invalidCount += 1;
-                continue;
-            }
-            entry = source === target
-                ? { source, target: source, mode: "protect", caseSensitive: true }
-                : { source, target, mode: "replace", caseSensitive: false };
-        } else if (GLOSSARY_HAS_SEPARATOR_RE.test(line)) {
-            // Separator with a missing left or right side (e.g. "Gateway =" or "= 网关").
+        if (parsed.kind === "malformed") {
             invalidCount += 1;
             continue;
-        } else if (!/[\p{L}\p{N}]/u.test(line)) {
-            invalidCount += 1;
-            continue;
-        } else {
-            entry = { source: line, target: line, mode: "protect", caseSensitive: true };
         }
+        const entry: GlossaryEntry = parsed.kind === "rule" && parsed.source !== parsed.target
+            ? { source: parsed.source, target: parsed.target, mode: "replace", caseSensitive: false }
+            : { source: parsed.source, target: parsed.source, mode: "protect", caseSensitive: true };
 
         const key = entry.source.toLocaleLowerCase();
         if (map.has(key)) duplicateCount += 1;
@@ -256,8 +306,7 @@ export function analyzeGlossaryEditorText(text: string): GlossaryTextAnalysis {
     for (const entry of entries) {
         if (entry.mode === "protect") {
             protectCount += 1;
-            const delimMatches = entry.source.match(GLOSSARY_LIST_DELIM_RE);
-            if ((delimMatches && delimMatches.length >= 2) || entry.source.length > 48) {
+            if (isSplittableGlossaryList(entry.source)) {
                 suspiciousLineCount += 1;
             }
         } else {
@@ -279,17 +328,34 @@ export function analyzeGlossaryEditorText(text: string): GlossaryTextAnalysis {
 }
 
 export function splitDelimitedGlossaryLines(text: string): string {
+    const rawLines = String(text || "").split(/\r?\n/);
     const out: string[] = [];
     const seen = new Set<string>();
-    for (const rawLine of String(text || "").split(/\r?\n/)) {
-        const line = rawLine.trim();
-        if (!line) continue;
-        if (line.startsWith("#") || GLOSSARY_SEPARATOR_RE.test(line)) {
-            out.push(line);
+
+    // Reserve existing valid replace-rule keys first so later split tokens never overwrite them.
+    for (const rawLine of rawLines) {
+        const parsed = splitGlossaryRuleLine(rawLine);
+        if (parsed.kind === "rule") {
+            seen.add(parsed.source.toLocaleLowerCase());
+        }
+    }
+
+    for (const rawLine of rawLines) {
+        const parsed = splitGlossaryRuleLine(rawLine);
+        if (parsed.kind === "empty" || parsed.kind === "malformed") continue;
+        if (parsed.kind === "comment" || parsed.kind === "rule") {
+            out.push(rawLine.trim());
             continue;
         }
-        if (GLOSSARY_HAS_SEPARATOR_RE.test(line)) continue;
-        const pieces = line.split(/[、，,;；]+/).map((part) => part.trim()).filter(Boolean);
+        if (!isSplittableGlossaryList(parsed.source)) {
+            const key = parsed.source.toLocaleLowerCase();
+            if (!seen.has(key)) {
+                seen.add(key);
+                out.push(parsed.source);
+            }
+            continue;
+        }
+        const pieces = parsed.source.split(/[、，,;；]+/).map((part) => part.trim()).filter(Boolean);
         for (const piece of pieces) {
             if (!/[\p{L}\p{N}]/u.test(piece)) continue;
             const key = piece.toLocaleLowerCase();
